@@ -1,0 +1,172 @@
+// Arcade top-down car physics + collisions (shared by server AI and client player).
+import { CAR_TYPES, MAT, clamp } from './constants.js';
+
+const EMPTY = { th: 0, st: 0, hb: 0 };
+
+// car: {t, x, y, a, vx, vy, av, hp}
+// returns {impact, skid, water}
+export function stepCar(car, inp, map, dt) {
+  const T = CAR_TYPES[car.t];
+  if (car.hp <= 0 || car.sunk) inp = EMPTY;
+  let c = Math.cos(car.a), s = Math.sin(car.a);
+  let vf = car.vx * c + car.vy * s;
+  let vr = -car.vx * s + car.vy * c;
+  const m = map.mat(car.x, car.y);
+  const offroad = m === MAT.GRASS || m === MAT.PARK || m === MAT.FOREST || m === MAT.DIRT || m === MAT.SAND || m === MAT.PITCH;
+  const inWater = m === MAT.WATER;
+  const snow = map.snow || 0; // 0..1 set by weather on client/server
+
+  // engine / brakes
+  const top = T.maxSpeed * (offroad ? 0.6 : 1);
+  if (inp.th > 0) {
+    if (vf < -0.5) vf += T.brake * dt * inp.th;
+    else vf += T.accel * inp.th * dt * Math.max(0, 1 - vf / top);
+  } else if (inp.th < 0) {
+    if (vf > 0.5) vf += T.brake * dt * inp.th;
+    else vf += T.accel * 0.6 * inp.th * dt * Math.max(0, 1 + vf / (top * 0.3));
+  }
+  // drag + rolling resistance
+  vf -= vf * (offroad ? 0.9 : 0.12) * dt;
+  const roll = (inp.th === 0 ? 2.2 : 0.6) * dt;
+  vf = Math.abs(vf) < roll ? 0 : vf - Math.sign(vf) * roll;
+  if (inp.hb) { const b = 9 * dt; vf = Math.abs(vf) < b ? 0 : vf - Math.sign(vf) * b; }
+
+  // lateral grip (handbrake & snow => drift)
+  let grip = T.grip * (inp.hb ? 0.15 : 1) * (1 - snow * 0.55) * (offroad ? 0.8 : 1);
+  vr *= Math.exp(-grip * dt);
+
+  // steering
+  const dir = clamp(vf / 4, -1, 1);
+  const steerLim = 1 / (1 + Math.abs(vf) * 0.022);
+  const target = inp.st * T.turn * dir * steerLim * (inp.hb ? 1.5 : 1);
+  car.av += (target - car.av) * Math.min(1, 12 * dt);
+  car.a += car.av * dt;
+  if (car.a > Math.PI) car.a -= 2 * Math.PI; else if (car.a < -Math.PI) car.a += 2 * Math.PI;
+
+  c = Math.cos(car.a); s = Math.sin(car.a);
+  car.vx = c * vf - s * vr; car.vy = s * vf + c * vr;
+
+  if (inWater) {
+    car.vx *= Math.exp(-3 * dt); car.vy *= Math.exp(-3 * dt); car.av *= Math.exp(-3 * dt);
+    car.water = (car.water || 0) + dt;
+    if (car.water > 2.5) { car.hp = 0; car.sunk = true; }
+  } else car.water = 0;
+
+  const impact = moveWithCollision(car, T, map, dt);
+  return { impact, skid: Math.abs(vr) > 4.5 || (inp.hb && Math.abs(vf) > 6), water: inWater, vf, vr };
+}
+
+// Sample points around the car body in local coords.
+function bodyPoints(T) {
+  const hl = T.len / 2 - 0.05, hw = T.wid / 2 - 0.05;
+  const pts = [[hl, hw], [hl, -hw], [-hl, hw], [-hl, -hw], [hl, 0], [-hl, 0], [0, hw], [0, -hw]];
+  if (T.len > 6) for (let f = -0.25; f <= 0.25; f += 0.25) { pts.push([T.len * f, hw], [T.len * f, -hw]); }
+  return pts;
+}
+const PTS_CACHE = CAR_TYPES.map(bodyPoints);
+
+function hitPoint(car, pts, map) {
+  const c = Math.cos(car.a), s = Math.sin(car.a);
+  let hx = 0, hy = 0, n = 0;
+  for (const [lx, ly] of pts) {
+    const x = car.x + lx * c - ly * s, y = car.y + lx * s + ly * c;
+    if (map.solid(x, y)) { hx += x; hy += y; n++; }
+  }
+  return n ? [hx / n, hy / n, n] : null;
+}
+
+function moveWithCollision(car, T, map, dt) {
+  const pts = PTS_CACHE[car.t];
+  const ox = car.x, oy = car.y;
+  const sp = Math.hypot(car.vx, car.vy);
+  const steps = Math.max(1, Math.ceil(sp * dt / 0.4));
+  let impact = 0;
+  for (let i = 0; i < steps; i++) {
+    const px = car.x, py = car.y;
+    car.x += car.vx * dt / steps; car.y += car.vy * dt / steps;
+    const h = hitPoint(car, pts, map);
+    if (!h) continue;
+    let n = map.normal(h[0], h[1]);
+    if (!n) { const l = Math.hypot(car.vx, car.vy) || 1; n = [-car.vx / l, -car.vy / l]; }
+    const vn = car.vx * n[0] + car.vy * n[1];
+    if (vn < 0) {
+      impact = Math.max(impact, -vn);
+      car.vx -= 1.35 * vn * n[0]; car.vy -= 1.35 * vn * n[1];
+      // spin from off-centre hit
+      const rx = h[0] - car.x, ry = h[1] - car.y;
+      car.av += clamp((rx * n[1] - ry * n[0]) * vn * 0.08, -3, 3);
+      car.vx *= 0.75; car.vy *= 0.75;
+    }
+    car.x = px; car.y = py;
+    // depenetrate
+    for (let k = 0; k < 8 && hitPoint(car, pts, map); k++) { car.x += n[0] * 0.12; car.y += n[1] * 0.12; }
+    break;
+  }
+  if (hitPoint(car, pts, map)) { // still stuck (rotation into wall): restore
+    car.x = ox; car.y = oy;
+    if (hitPoint(car, pts, map)) {
+      const n = map.normal(car.x, car.y); if (n) { car.x += n[0] * 0.25; car.y += n[1] * 0.25; }
+    }
+    car.av *= -0.3;
+  }
+  return impact;
+}
+
+// Car body as 3 circles along its axis, for car-car and car-ped collisions.
+export function carCircles(car) {
+  const T = CAR_TYPES[car.t];
+  const r = T.wid / 2, c = Math.cos(car.a), s = Math.sin(car.a);
+  const n = Math.max(2, Math.round(T.len / T.wid) + 1), out = [];
+  for (let i = 0; i < n; i++) {
+    const f = -T.len / 2 + r + (T.len - 2 * r) * (i / (n - 1));
+    out.push([car.x + c * f, car.y + s * f, r]);
+  }
+  return out;
+}
+
+// Resolve collision between car a and b. massB=Infinity treats b as immovable.
+// Returns impact speed (0 if none).
+export function collideCars(a, b, moveB = true) {
+  const dx0 = a.x - b.x, dy0 = a.y - b.y;
+  const ra = CAR_TYPES[a.t].len / 2 + CAR_TYPES[b.t].len / 2;
+  if (dx0 * dx0 + dy0 * dy0 > ra * ra) return 0;
+  const ca = carCircles(a), cb = carCircles(b);
+  let best = null;
+  for (const p of ca) for (const q of cb) {
+    const dx = p[0] - q[0], dy = p[1] - q[1], d = Math.hypot(dx, dy), pen = p[2] + q[2] - d;
+    if (pen > 0 && (!best || pen > best.pen)) best = { pen, nx: d ? dx / d : 1, ny: d ? dy / d : 0, px: (p[0] + q[0]) / 2, py: (p[1] + q[1]) / 2 };
+  }
+  if (!best) return 0;
+  const ma = CAR_TYPES[a.t].mass, mb = moveB ? CAR_TYPES[b.t].mass : 1e6;
+  const tot = ma + mb;
+  a.x += best.nx * best.pen * (mb / tot); a.y += best.ny * best.pen * (mb / tot);
+  if (moveB) { b.x -= best.nx * best.pen * (ma / tot); b.y -= best.ny * best.pen * (ma / tot); }
+  const rvx = a.vx - (b.vx || 0), rvy = a.vy - (b.vy || 0);
+  const vn = rvx * best.nx + rvy * best.ny;
+  if (vn >= 0) return 0;
+  const j = -(1.3) * vn / (1 / ma + 1 / mb);
+  a.vx += j * best.nx / ma; a.vy += j * best.ny / ma;
+  if (moveB) { b.vx -= j * best.nx / mb; b.vy -= j * best.ny / mb; }
+  const rx = best.px - a.x, ry = best.py - a.y;
+  a.av = (a.av || 0) + clamp((rx * best.ny - ry * best.nx) * vn * 0.05, -2, 2);
+  if (moveB) { const rx2 = best.px - b.x, ry2 = best.py - b.y; b.av = (b.av || 0) - clamp((rx2 * best.ny - ry2 * best.nx) * vn * 0.05, -2, 2); }
+  return -vn;
+}
+
+// Move a walking body (radius r) with building collision; slides along walls.
+export function moveWalker(e, dx, dy, map, r = 0.35) {
+  const tryMove = (nx, ny) => !map.solid(nx + r, ny) && !map.solid(nx - r, ny) && !map.solid(nx, ny + r) && !map.solid(nx, ny - r);
+  if (tryMove(e.x + dx, e.y + dy)) { e.x += dx; e.y += dy; return true; }
+  if (tryMove(e.x + dx, e.y)) { e.x += dx; return false; }
+  if (tryMove(e.x, e.y + dy)) { e.y += dy; return false; }
+  return false;
+}
+
+// circle (x,y,r) overlap with car; returns push vector or null
+export function circleVsCar(x, y, r, car) {
+  for (const [cx, cy, cr] of carCircles(car)) {
+    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
+    if (d < r + cr) return [d ? dx / d : 1, d ? dy / d : 0, r + cr - d];
+  }
+  return null;
+}

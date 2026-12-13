@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AROS CITY — Västerås</title>
+<meta name="claude:search" content="A top-down pixel-art car game set in a real map of Västerås city centre, Sweden, in the style of classic overhead crime and driving games. You walk the streets, steal cars, outrun the police and explore roads and buildings built from OpenStreetMap data. It has glowing night lighting, neon, snow, rain, fog and thunderstorms, and a day-night cycle.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  :root { --pink: #ff4fd8; --cyan: #41e2ff; --yellow: #ffe14a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #05060a; overflow: hidden; font-family: "Press Start 2P", ui-monospace, monospace; color: #fff; }
+  #screen { position: fixed; inset: 0; image-rendering: pixelated; display: block; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%); }
+  #scan { position: fixed; inset: 0; pointer-events: none; opacity: 0.18; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.6) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+  #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; box-shadow: inset 0 0 120px 40px rgba(255,0,0,0.8); }
+
+  /* ---------- menu ---------- */
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: radial-gradient(ellipse at 50% 30%, #1d1240 0%, #07060f 70%); z-index: 10; }
+  #menu h1 { margin: 0; font-size: clamp(34px, 8vw, 84px); letter-spacing: 6px; color: #fff;
+    text-shadow: 0 0 6px var(--pink), 0 0 22px var(--pink), 0 0 48px var(--pink), 4px 4px 0 #2a0b3a; }
+  #menu h2 { margin: 0; font-size: clamp(9px, 1.5vw, 13px); color: var(--cyan); text-shadow: 0 0 10px var(--cyan); letter-spacing: 2px; text-align: center; line-height: 1.8; }
+  #menu .row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; opacity: .25; pointer-events: none; transition: opacity .3s; }
+  #menu.ready .row { opacity: 1; pointer-events: auto; }
+  #menu input { font: inherit; font-size: 14px; padding: 12px 14px; width: 260px; background: #0d0b1a; color: var(--yellow); border: 2px solid #4b3c86; outline: none; text-align: center; }
+  #menu input:focus { border-color: var(--pink); box-shadow: 0 0 16px rgba(255,79,216,.5); }
+  #menu button { font: inherit; font-size: 13px; padding: 14px 18px; background: #14102a; color: #fff; border: 2px solid var(--cyan); cursor: pointer; box-shadow: 0 0 14px rgba(65,226,255,.35); }
+  #menu button:hover { background: var(--cyan); color: #000; }
+  #menu button#offline { border-color: var(--pink); box-shadow: 0 0 14px rgba(255,79,216,.35); }
+  #menu button#offline:hover { background: var(--pink); }
+  #status { font-size: 11px; color: #aaa; min-height: 14px; }
+  #keys { font-size: 9px; line-height: 2; color: #9b93c9; text-align: center; max-width: 720px; padding: 0 14px; }
+  #keys b { color: var(--yellow); font-weight: normal; }
+  .attr { position: fixed; bottom: 8px; font-size: 8px; color: #5d5880; font-family: ui-monospace, monospace; }
+
+  /* ---------- HUD ---------- */
+  #hud { display: none; position: fixed; inset: 0; pointer-events: none; }
+  #money { position: absolute; top: 16px; left: 18px; font-size: 22px; color: #8dff6a; text-shadow: 3px 3px 0 #000, 0 0 12px rgba(120,255,90,.5); }
+  #wanted { position: absolute; top: 50px; left: 16px; font-size: 22px; letter-spacing: 4px; }
+  #wanted span { color: rgba(255,255,255,.15); text-shadow: 2px 2px 0 #000; }
+  #wanted span.on { color: #ffd23a; text-shadow: 0 0 10px #ffb000, 2px 2px 0 #000; animation: blink .5s steps(2) infinite; }
+  #wanted span.half { color: rgba(255,210,58,.45); }
+  @keyframes blink { 50% { opacity: .55; } }
+  #hp { position: absolute; top: 18px; right: 18px; width: 200px; height: 14px; border: 2px solid #000; background: #2a0a0a; box-shadow: 0 0 0 2px rgba(255,255,255,.25); }
+  #hpfill { height: 100%; width: 100%; background: linear-gradient(#ff5b5b, #b81d1d); transition: width .2s; }
+  #clock { position: absolute; top: 44px; right: 18px; font-size: 13px; text-shadow: 2px 2px 0 #000; color: #cfe3ff; }
+  #netinfo { position: absolute; top: 66px; right: 18px; font-size: 8px; color: #9fb; text-shadow: 1px 1px 0 #000; }
+  #carhud { display: none; position: absolute; left: 18px; bottom: 18px; }
+  #carname { font-size: 10px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan), 2px 2px 0 #000; }
+  #speed { font-size: 24px; margin: 8px 0; text-shadow: 3px 3px 0 #000, 0 0 14px rgba(255,79,216,.6); color: #fff; }
+  #carhpbox { width: 160px; height: 8px; border: 2px solid #000; background: #222; }
+  #carhp { height: 100%; background: linear-gradient(90deg, #ff9d2a, #ffe14a); }
+  #minimap { position: absolute; right: 16px; bottom: 16px; width: 190px; height: 190px; border-radius: 50%; box-shadow: 0 0 0 3px #000, 0 0 20px rgba(65,226,255,.35); }
+  #street { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); font-size: 18px; color: var(--yellow); white-space: nowrap;
+    text-shadow: 3px 3px 0 #000, 0 0 16px rgba(255,225,74,.6); opacity: 0; }
+  #street.show { animation: street 3.4s ease forwards; }
+  @keyframes street { 0% { opacity: 0; transform: translate(-50%, 12px); } 10%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+  #big { position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: clamp(40px, 9vw, 110px); opacity: 0; text-shadow: 6px 6px 0 #000, 0 0 30px currentColor; }
+  #big.show { animation: big 3.2s ease forwards; }
+  @keyframes big { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+  #toasts { position: absolute; top: 96px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .toast { font-size: 11px; padding: 8px 12px; background: rgba(8,6,20,.75); border-left: 3px solid var(--pink); text-shadow: 1px 1px 0 #000; transition: opacity .5s; }
+  .toast.out { opacity: 0; }
+  #scores { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(8,6,20,.88); border: 2px solid var(--cyan); padding: 18px; box-shadow: 0 0 30px rgba(65,226,255,.3); }
+  #scores table { border-collapse: collapse; font-size: 11px; } #scores td, #scores th { padding: 7px 14px; text-align: left; } #scores th { color: var(--cyan); }
+  #bigmap { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border: 3px solid #000; box-shadow: 0 0 40px rgba(0,0,0,.8); image-rendering: pixelated; }
+  #help { position: absolute; left: 18px; top: 92px; font-size: 8px; line-height: 2; color: #cbd; background: rgba(8,6,20,.7); padding: 10px 12px; display: none; text-shadow: 1px 1px 0 #000; }
+  #help.show { display: block; } #help b { color: var(--yellow); font-weight: normal; }
+  #hint { position: absolute; left: 18px; top: 92px; font-size: 8px; color: #9b93c9; text-shadow: 1px 1px 0 #000; }
+  #help.show + #hint { display: none; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="vignette"></div>
+<div id="scan"></div>
+<div id="hurt"></div>
+
+<div id="hud">
+  <div id="money">$0000000</div>
+  <div id="wanted"></div>
+  <div id="hp"><div id="hpfill"></div></div>
+  <div id="clock">--:--</div>
+  <div id="netinfo"></div>
+  <div id="help">
+    <b>WASD / ARROWS</b> walk · drive<br>
+    <b>SHIFT</b> run · <b>SPACE</b> handbrake<br>
+    <b>E / ENTER</b> steal car · get out<br>
+    <b>F / CTRL / CLICK</b> shoot (mouse aims)<br>
+    <b>Q</b> horn · <b>G</b> police siren<br>
+    <b>M</b> map · <b>TAB</b> players<br>
+    <b>N</b> change weather · <b>T</b> +1 hour<br>
+    <b>K</b> sound on/off · <b>H</b> hide help
+  </div>
+  <div id="hint">H = help</div>
+  <div id="carhud"><div id="carname"></div><div id="speed">0 km/h</div><div id="carhpbox"><div id="carhp"></div></div></div>
+  <canvas id="minimap" width="190" height="190"></canvas>
+  <div id="street"></div>
+  <div id="big"></div>
+  <div id="toasts"></div>
+  <div id="scores"></div>
+  <canvas id="bigmap"></canvas>
+</div>
+
+<div id="menu">
+  <h1>AROS CITY</h1>
+  <h2>VÄSTERÅS CENTRUM · TOP-DOWN MAYHEM<br>steal cars · outrun the cops · own the streets</h2>
+  <div id="status">Loading…</div>
+  <div class="row"><input id="name" maxlength="16" placeholder="Your name" autocomplete="off"></div>
+  <div class="row">
+    <button id="online">▶ PLAY ONLINE</button>
+    <button id="offline">▶ PLAY OFFLINE</button>
+  </div>
+  <div id="keys"><b>WASD</b> move/drive · <b>E</b> steal car · <b>F</b>/click shoot · <b>SPACE</b> handbrake · <b>SHIFT</b> run · <b>Q</b> horn · <b>M</b> map · <b>N</b> weather · <b>T</b> time · <b>H</b> help</div>
+  <div class="attr">Map data © OpenStreetMap contributors · Overture Maps Foundation (ODbL)</div>
+</div>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>

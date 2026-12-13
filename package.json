@@ -1,0 +1,14 @@
+{
+  "name": "vasteras-gta",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Top-down multiplayer car game set in Västerås centrum (map data © OpenStreetMap contributors / Overture Maps)",
+  "scripts": {
+    "start": "node server/server.js",
+    "build-map": "python3 tools/fetch_overture.py data-raw && python3 tools/build_map.py data-raw data"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

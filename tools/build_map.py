@@ -1,0 +1,357 @@
+"""Build the game map for Västerås centrum from Overture Maps (OpenStreetMap-derived) data.
+
+Outputs:
+  data/map.bin.gz  - uint8 material grid (CELL metres per cell), gzip
+  data/map.json    - meta, buildings (with heights), roads, road graphs, lamps, trees
+
+Usage: python3 tools/build_map.py data-raw data
+"""
+import sys, json, math, gzip, hashlib, collections
+import pyarrow.parquet as pq
+import shapely
+from shapely.geometry import Polygon, MultiPolygon, LineString, box
+from shapely.ops import transform
+from PIL import Image, ImageDraw
+
+RAW, OUT = sys.argv[1], sys.argv[2]
+BBOX = (16.526, 59.600, 16.570, 59.6205)
+CELL = 0.5
+LAT0 = (BBOX[1] + BBOX[3]) / 2
+MX = 111320 * math.cos(math.radians(LAT0))
+MY = 110574
+
+def proj(lon, lat):
+    return (lon - BBOX[0]) * MX, (BBOX[3] - lat) * MY
+
+WIDTH_M = proj(BBOX[2], BBOX[1])[0]
+HEIGHT_M = proj(BBOX[2], BBOX[1])[1]
+GW, GH = int(math.ceil(WIDTH_M / CELL)), int(math.ceil(HEIGHT_M / CELL))
+print('grid', GW, GH, 'metres', round(WIDTH_M), round(HEIGHT_M))
+
+# ---- materials (keep in sync with shared/map.js) ----
+M = dict(GRASS=0, PARK=1, PAVING=2, ROAD=3, MARK=4, FOOTWAY=5, CYCLEWAY=6, WATER=7, BUILDING=8,
+         RAIL=9, PITCH=10, FOREST=11, DIRT=12, SIDEWALK=13, SAND=14, CURB=15, CROSSING=16, PLAZA=17)
+
+def P(g):
+    return shapely.transform(g, lambda a: __import__('numpy').column_stack(proj(a[:, 0], a[:, 1])))
+
+def read(name):
+    t = pq.read_table(f'{RAW}/{name}.parquet')
+    d = t.to_pydict()
+    rows = []
+    for i in range(t.num_rows):
+        r = {k: d[k][i] for k in d}
+        r['geom'] = P(shapely.from_wkb(r['geometry']))
+        rows.append(r)
+    return rows
+
+def h32(s):
+    return int(hashlib.md5(str(s).encode()).hexdigest()[:8], 16)
+
+img = Image.new('L', (GW, GH), M['GRASS'])
+dr = ImageDraw.Draw(img)
+
+def px(pt):
+    return (pt[0] / CELL, pt[1] / CELL)
+
+def fill_poly(g, mat):
+    if g.is_empty: return
+    if isinstance(g, MultiPolygon) or g.geom_type == 'GeometryCollection':
+        for p in g.geoms: fill_poly(p, mat)
+        return
+    if g.geom_type != 'Polygon': return
+    dr.polygon([px(p) for p in g.exterior.coords], fill=mat)
+    for hole in g.interiors:
+        dr.polygon([px(p) for p in hole.coords], fill=M['GRASS'])
+
+def draw_line(coords, width_m, mat):
+    w = max(1, int(round(width_m / CELL)))
+    pts = [px(p) for p in coords]
+    dr.line(pts, fill=mat, width=w, joint='curve')
+    r = w / 2
+    for x, y in (pts[0], pts[-1]):
+        dr.ellipse([x - r, y - r, x + r, y + r], fill=mat)
+
+clip = box(0, 0, WIDTH_M, HEIGHT_M)
+
+# ---------------- land use ----------------
+LU = {('park', 'park'): 'PARK', ('managed', 'grass'): 'PARK', ('recreation', 'pitch'): 'PITCH',
+      ('recreation', 'stadium'): 'PITCH', ('recreation', 'track'): 'DIRT', ('construction', 'construction'): 'DIRT',
+      ('pedestrian', 'plaza'): 'PLAZA', ('pedestrian', 'pedestrian'): 'PLAZA', ('recreation', 'playground'): 'SAND',
+      ('cemetery', 'cemetery'): 'PARK', ('developed', 'commercial'): 'PAVING'}
+lu_all = read('land_use')
+spawn_xy = None
+for r in lu_all:
+    if (r.get('names') or {}).get('primary') == 'Stora torget':
+        c = r['geom'].centroid; spawn_xy = (c.x, c.y)
+lu = [r for r in lu_all if (r['subtype'], r['class']) in LU]
+lu.sort(key=lambda r: -r['geom'].area)
+for r in lu:
+    fill_poly(r['geom'].intersection(clip), M[LU[(r['subtype'], r['class'])]])
+
+trees = []
+for r in read('land'):
+    g = r['geom']
+    if r['class'] == 'wood' and g.geom_type in ('Polygon', 'MultiPolygon'):
+        g = g.intersection(clip); fill_poly(g, M['FOREST'])
+        # scatter trees in woods
+        minx, miny, maxx, maxy = g.bounds
+        n = int(g.area / 60)
+        for i in range(n):
+            x = minx + (h32(f'w{i}{minx}') % 10000) / 10000 * (maxx - minx)
+            y = miny + (h32(f'v{i}{miny}') % 10000) / 10000 * (maxy - miny)
+            if g.contains(shapely.Point(x, y)): trees.append([round(x, 1), round(y, 1)])
+    elif g.geom_type == 'Point' and r['class'] in ('tree',):
+        trees.append([round(g.x, 1), round(g.y, 1)])
+    elif g.geom_type == 'LineString' and r['class'] == 'tree_row':
+        L = g.length
+        for d in range(0, int(L), 8):
+            p = g.interpolate(d); trees.append([round(p.x, 1), round(p.y, 1)])
+
+# ---------------- water ----------------
+for r in read('water'):
+    g = r['geom']
+    if r['subtype'] == 'physical': continue  # bays are labels / outlines
+    if g.geom_type in ('Polygon', 'MultiPolygon'):
+        fill_poly(g.intersection(clip), M['WATER'])
+    elif g.geom_type == 'LineString' and r['subtype'] == 'river':
+        draw_line(list(g.coords), 6, M['WATER'])
+
+# ---------------- roads ----------------
+ROADW = {'motorway': 15, 'trunk': 13, 'primary': 12, 'secondary': 11, 'tertiary': 9, 'residential': 7,
+         'unclassified': 7, 'living_street': 6, 'service': 4.5, 'unknown': 6, 'pedestrian': 6,
+         'footway': 2.5, 'cycleway': 2.6, 'path': 2, 'steps': 2.5, 'track': 3, 'bridleway': 2}
+CAR = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'unknown', 'service'}
+SIDEWALKED = {'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'unknown'}
+
+segs = read('segment')
+rails = [s for s in segs if s['subtype'] == 'rail']
+roads = [s for s in segs if s['subtype'] == 'road' and s['class'] in ROADW]
+
+for s in rails:
+    draw_line(list(s['geom'].coords), 3.2, M['RAIL'])
+
+def oneway(s):
+    ar = s.get('access_restrictions') or []
+    for a in ar:
+        w = a.get('when') or {}
+        if a.get('access_type') == 'denied' and w.get('heading') and not w.get('vehicle') and not w.get('using') \
+                and not w.get('during') and a.get('between') is None:
+            modes = w.get('mode')
+            if modes and not any(m in ('motor_vehicle', 'car', 'vehicle') for m in modes): continue
+            return 1 if w['heading'] == 'backward' else -1
+    return 0
+
+def is_bridge(s):
+    for f in s.get('road_flags') or []:
+        if 'is_bridge' in (f.get('values') or []): return True
+    for l in s.get('level_rules') or []:
+        if (l.get('value') or 0) > 0: return True
+    return False
+
+def is_tunnel(s):
+    for f in s.get('road_flags') or []:
+        if 'is_tunnel' in (f.get('values') or []): return True
+    for l in s.get('level_rules') or []:
+        if (l.get('value') or 0) < 0 and l.get('between') is None: return True
+    return False
+
+roads = [s for s in roads if not is_tunnel(s)]
+# sidewalks + curbs under main roads
+for s in roads:
+    if s['class'] in SIDEWALKED:
+        draw_line(list(s['geom'].coords), ROADW[s['class']] + 5.5, M['SIDEWALK'])
+for s in roads:
+    if s['class'] in SIDEWALKED:
+        draw_line(list(s['geom'].coords), ROADW[s['class']] + 1.0, M['CURB'])
+PATHMAT = {'footway': 'FOOTWAY', 'path': 'FOOTWAY', 'steps': 'FOOTWAY', 'track': 'DIRT', 'bridleway': 'DIRT',
+           'cycleway': 'CYCLEWAY', 'pedestrian': 'PLAZA'}
+for s in sorted(roads, key=lambda s: (is_bridge(s), ROADW[s['class']])):
+    if s['class'] in PATHMAT:
+        draw_line(list(s['geom'].coords), ROADW[s['class']], M[PATHMAT[s['class']]])
+for s in sorted(roads, key=lambda s: (is_bridge(s), ROADW[s['class']])):
+    if s['class'] in CAR:
+        draw_line(list(s['geom'].coords), ROADW[s['class']], M['ROAD'])
+
+# dashed centre markings on wide roads
+pix = img.load()
+for s in roads:
+    if s['class'] in CAR and ROADW[s['class']] >= 9:
+        g = s['geom']; L = g.length
+        d = 4.0
+        while d < L - 4:
+            for k in range(0, 6):
+                p = g.interpolate(d + k * 0.5)
+                x, y = int(p.x / CELL), int(p.y / CELL)
+                if 0 <= x < GW and 0 <= y < GH and pix[x, y] == M['ROAD']:
+                    pix[x, y] = M['MARK']
+            d += 9.0
+
+# zebra crossings where footways cross car roads
+car_lines = shapely.STRtree([s['geom'] for s in roads if s['class'] in CAR and s['class'] != 'service'])
+car_geoms = [s['geom'] for s in roads if s['class'] in CAR and s['class'] != 'service']
+crossings = 0
+for s in roads:
+    if s['class'] not in ('footway', 'path', 'cycleway'): continue
+    for idx in car_lines.query(s['geom']):
+        inter = s['geom'].intersection(car_geoms[idx])
+        pts = [inter] if inter.geom_type == 'Point' else (list(inter.geoms) if hasattr(inter, 'geoms') else [])
+        for p in pts:
+            if p.geom_type != 'Point': continue
+            # direction of the car road at the crossing
+            rg = car_geoms[idx]; d = rg.project(p)
+            a = rg.interpolate(max(0, d - 1)); b = rg.interpolate(min(rg.length, d + 1))
+            dx, dy = b.x - a.x, b.y - a.y; n = math.hypot(dx, dy) or 1; dx, dy = dx / n, dy / n
+            for w in range(-14, 15):
+                if (w // 2) % 2: continue
+                for t in range(-4, 5):
+                    x = p.x + dx * t * 0.5 - dy * w * 0.5
+                    y = p.y + dy * t * 0.5 + dx * w * 0.5
+                    cx, cy = int(x / CELL), int(y / CELL)
+                    if 0 <= cx < GW and 0 <= cy < GH and pix[cx, cy] in (M['ROAD'], M['MARK']):
+                        pix[cx, cy] = M['CROSSING']
+            crossings += 1
+print('crossings', crossings)
+
+# ---------------- buildings ----------------
+ROOFS = ['#4a4c55', '#5b3d36', '#6e4a3c', '#3c4650', '#56585e', '#7a6a5a', '#41403f', '#64707a', '#7b4b3a', '#5f5348']
+buildings = []
+for r in read('building'):
+    if r.get('is_underground'): continue
+    if r['class'] == 'roof': continue
+    g = r['geom'].intersection(clip)
+    if g.is_empty: continue
+    polys = list(g.geoms) if hasattr(g, 'geoms') else [g]
+    for g in polys:
+        if g.geom_type != 'Polygon' or g.area < 6: continue
+        fill_poly(g, M['BUILDING'])
+        g = g.simplify(0.35, preserve_topology=True)
+        area = g.area
+        hh = h32(r['id'])
+        if r.get('height'):
+            h = float(r['height'])
+        elif r.get('num_floors'):
+            h = r['num_floors'] * 3.1 + 1.5
+        else:
+            c = g.centroid
+            # older core around Stora torget is 3-5 storeys, newer blocks a bit taller
+            dcore = math.hypot(c.x - 1050, c.y - 1150)
+            if area < 45: h = 3 + (hh % 3)
+            elif r['class'] in ('garages', 'garage', 'shed', 'carport'): h = 3
+            elif r['class'] in ('detached', 'house', 'semidetached_house'): h = 7
+            elif area < 150: h = 6 + (hh % 7)
+            else:
+                floors = 3 + (hh % 3) + (1 if dcore < 700 else 0) + (1 if area > 1500 else 0)
+                h = floors * 3.1 + 1
+        name0 = (r['names'] or {}).get('primary') if r.get('names') else None
+        LANDMARK = {'Skrapan': 89, 'Skatteskrapan': 66, 'Comfort Hotel': 40}
+        if name0 in LANDMARK: h = LANDMARK[name0]
+        h = max(3, min(h, 90))
+        cls = r['class'] or ''
+        roof = r.get('roof_color') or ROOFS[hh % len(ROOFS)]
+        if cls == 'church': roof = '#4f7f6c'
+        rings = [[round(v, 2) for p in g.exterior.coords[:-1] for v in p]]
+        for hole in g.interiors:
+            rings.append([round(v, 2) for p in hole.coords[:-1] for v in p])
+        name = (r['names'] or {}).get('primary') if r.get('names') else None
+        b = {'r': rings, 'h': round(h, 1), 'c': roof, 'k': cls}
+        if name: b['n'] = name
+        buildings.append(b)
+print('buildings', len(buildings))
+
+# ---------------- graphs ----------------
+def build_graph(segs_, classes, want_oneway):
+    key = {}
+    nodes = []
+    adj = []
+    def nid(p):
+        k = (round(p[0] * 2), round(p[1] * 2))
+        if k not in key:
+            key[k] = len(nodes); nodes.append([round(p[0], 1), round(p[1], 1)]); adj.append({})
+        return key[k]
+    for s in segs_:
+        if s['class'] not in classes: continue
+        ow = oneway(s) if want_oneway else 0
+        cs = list(s['geom'].coords)
+        w = ROADW[s['class']]
+        ids = [nid(p) for p in cs]
+        for a, b in zip(ids, ids[1:]):
+            if a == b: continue
+            if ow >= 0: adj[a][b] = w
+            if ow <= 0: adj[b][a] = w
+    # keep largest weakly connected component
+    und = collections.defaultdict(set)
+    for a, nb in enumerate(adj):
+        for b in nb: und[a].add(b); und[b].add(a)
+    seen = {}; best = None
+    for st in range(len(nodes)):
+        if st in seen: continue
+        comp = [st]; seen[st] = st; q = [st]
+        while q:
+            n = q.pop()
+            for m in und[n]:
+                if m not in seen: seen[m] = st; comp.append(m); q.append(m)
+        if best is None or len(comp) > len(best): best = comp
+    keep = sorted(best); remap = {o: i for i, o in enumerate(keep)}
+    N = [nodes[o] for o in keep]
+    A = [[[remap[b], w] for b, w in adj[o].items() if b in remap] for o in keep]
+    return {'nodes': [v for n in N for v in n], 'adj': A}
+
+car_graph = build_graph(roads, CAR - {'service', 'motorway'}, True)
+ped_graph = build_graph(roads, set(ROADW) - {'motorway', 'service', 'steps'}, False)
+print('car graph', len(car_graph['adj']), 'ped graph', len(ped_graph['adj']))
+
+# ---------------- street lamps ----------------
+lamps = []
+for s in roads:
+    if s['class'] not in SIDEWALKED and s['class'] not in ('pedestrian', 'footway'): continue
+    g = s['geom']; L = g.length
+    off = ROADW[s['class']] / 2 + 1.6 if s['class'] in SIDEWALKED else 1.5
+    spacing = 28 if s['class'] in SIDEWALKED else 22
+    d = (h32(s['id']) % 10) + 5; side = 1
+    while d < L:
+        a = g.interpolate(d); b = g.interpolate(min(L, d + 0.5))
+        dx, dy = b.x - a.x, b.y - a.y; n = math.hypot(dx, dy) or 1
+        x, y = a.x - dy / n * off * side, a.y + dx / n * off * side
+        cx, cy = int(x / CELL), int(y / CELL)
+        if 0 <= cx < GW and 0 <= cy < GH and pix[cx, cy] in (M['SIDEWALK'], M['PLAZA'], M['FOOTWAY'], M['PAVING'], M['GRASS'], M['PARK']):
+            lamps.append([round(x, 1), round(y, 1)])
+        d += spacing; side = -side
+print('lamps', len(lamps))
+
+# road polylines for street names / minimap / parked cars
+road_out = []
+CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street',
+       'service', 'unknown', 'pedestrian', 'footway', 'cycleway', 'path', 'steps', 'track', 'bridleway']
+for s in roads:
+    n = (s['names'] or {}).get('primary') if s.get('names') else None
+    road_out.append({'c': CLS.index(s['class']), 'n': n or '', 'p': [round(v, 1) for p in s['geom'].coords for v in p]})
+rail_out = [[round(v, 1) for p in s['geom'].coords for v in p] for s in rails]
+
+# filter trees that sit on roads/buildings
+trees = [t for t in trees if 0 <= t[0] < WIDTH_M and 0 <= t[1] < HEIGHT_M and
+         pix[int(t[0] / CELL), int(t[1] / CELL)] in (M['GRASS'], M['PARK'], M['FOREST'], M['PLAZA'], M['SIDEWALK'], M['PAVING'], M['SAND'])]
+
+spawn = spawn_xy or proj(16.5436, 59.6104)  # Stora torget
+meta = {'cell': CELL, 'w': GW, 'h': GH, 'widthM': round(WIDTH_M, 1), 'heightM': round(HEIGHT_M, 1),
+        'bbox': BBOX, 'materials': M, 'spawn': [round(spawn[0], 1), round(spawn[1], 1)],
+        'roadClasses': CLS, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation'}
+out = {'meta': meta, 'buildings': buildings, 'roads': road_out, 'rails': rail_out, 'carGraph': car_graph,
+       'pedGraph': ped_graph, 'lamps': lamps, 'trees': trees}
+import os; os.makedirs(OUT, exist_ok=True)
+with open(f'{OUT}/map.json', 'w') as f: json.dump(out, f, separators=(',', ':'), ensure_ascii=False)
+with gzip.open(f'{OUT}/map.bin.gz', 'wb', 9) as f: f.write(img.tobytes())
+# browser-friendly copy: 3 grid cells packed per RGB pixel, lossless PNG
+import numpy as np
+W3 = (GW + 2) // 3
+arr = np.zeros((GH, W3 * 3), np.uint8); arr[:, :GW] = np.asarray(img)
+Image.fromarray(arr.reshape(GH, W3, 3), 'RGB').save(f'{OUT}/map.png', optimize=True)
+# debug preview
+pal = {0: (70, 110, 60), 1: (50, 120, 55), 2: (150, 150, 145), 3: (55, 55, 60), 4: (230, 230, 230), 5: (170, 160, 140),
+       6: (120, 70, 70), 7: (40, 80, 140), 8: (200, 120, 90), 9: (90, 80, 70), 10: (60, 140, 60), 11: (30, 80, 40),
+       12: (130, 100, 70), 13: (140, 140, 135), 14: (210, 190, 140), 15: (100, 100, 100), 16: (255, 255, 255), 17: (175, 165, 150)}
+prev = img.resize((GW // 2, GH // 2), Image.NEAREST).convert('P')
+flat = []
+for i in range(256): flat += pal.get(i, (255, 0, 255))
+prev.putpalette(flat); prev.convert('RGB').save(f'{RAW}/preview.png')
+print('done')

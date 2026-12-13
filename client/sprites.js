@@ -1,0 +1,169 @@
+// Procedurally generated pixel-art sprites (cars, pedestrians, trees).
+import { CAR_TYPES, carColor, hash2 } from '../shared/constants.js';
+
+export const PPM = 4; // low-res pixels per metre
+
+function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+const rgb = (c, f = 1) => `rgb(${Math.min(255, c[0] * f) | 0},${Math.min(255, c[1] * f) | 0},${Math.min(255, c[2] * f) | 0})`;
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+const carCache = new Map();
+// Car sprite faces +x. Returns {img, w, h} where w/h are body size in px (canvas has 1px margin).
+export function carSprite(t, col, wreck = false) {
+  const key = t + ':' + col + ':' + wreck;
+  if (carCache.has(key)) return carCache.get(key);
+  const T = CAR_TYPES[t];
+  const W = Math.round(T.len * PPM), H = Math.round(T.wid * PPM);
+  const cv = mk(W + 2, H + 2), g = cv.getContext('2d');
+  const base = wreck ? [34, 31, 30] : hexToRgb(carColor(col));
+  const px = (x, y, c) => { g.fillStyle = c; g.fillRect(x + 1, y + 1, 1, 1); };
+  const rect = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x + 1, y + 1, w, h); };
+  // body
+  rect(0, 1, W, H - 2, rgb(base, 0.55)); rect(1, 0, W - 2, H, rgb(base, 0.55));
+  rect(1, 1, W - 2, H - 2, rgb(base));
+  // side shading (lower half slightly darker = volume)
+  rect(1, H - 2, W - 2, 1, rgb(base, 0.8));
+  rect(1, 1, W - 2, 1, rgb(base, 1.15));
+  const glass = wreck ? 'rgb(20,18,18)' : 'rgb(36,52,72)';
+  const glassHi = wreck ? 'rgb(30,26,26)' : 'rgb(120,160,190)';
+  const key2 = T.key;
+  if (key2 === 'bus') {
+    rect(W - 3, 1, 2, H - 2, glass); px(W - 3, 1, glassHi);
+    for (let x = 3; x < W - 5; x += 3) { rect(x, 0, 2, 1, glass); rect(x, H - 1, 2, 1, glass); }
+    for (let x = 6; x < W - 8; x += 9) rect(x, 3, 3, H - 6, rgb(base, 0.75));
+    rect(2, H / 2 - 1 | 0, W - 6, 1, rgb(base, 1.2));
+  } else if (key2 === 'van') {
+    const wf = Math.round(W * 0.78);
+    rect(wf, 1, 3, H - 2, glass); px(wf, 1, glassHi);
+    rect(2, 1, wf - 3, H - 2, rgb(base, 1.08));
+    rect(3, 2, wf - 6, 1, rgb(base, 0.9)); rect(3, H - 3, wf - 6, 1, rgb(base, 0.9));
+  } else if (key2 === 'pickup') {
+    const wf = Math.round(W * 0.66);
+    rect(wf, 1, 3, H - 2, glass); px(wf, 1, glassHi);
+    rect(Math.round(W * 0.47), 1, wf - Math.round(W * 0.47), H - 2, rgb(base, 1.12));
+    rect(Math.round(W * 0.43), 1, 1, H - 2, glass);
+    rect(1, 1, Math.round(W * 0.4), H - 2, rgb(base, 0.45));
+    for (let x = 2; x < W * 0.4; x += 3) rect(x, 2, 1, H - 4, rgb(base, 0.6));
+  } else {
+    // windshield, roof, rear window
+    const f0 = Math.round(W * (key2 === 'sport' ? 0.52 : 0.6)), f1 = f0 + (key2 === 'sport' ? 4 : 3);
+    const r0 = Math.round(W * 0.2), r1 = r0 + 2;
+    rect(f0, 1, f1 - f0, H - 2, glass); px(f0 + 1, 1, glassHi); px(f0, 2, glassHi);
+    rect(r0, 1, r1 - r0, H - 2, glass);
+    rect(r1, 1, f0 - r1, H - 2, rgb(base, 1.1));
+    // side windows
+    rect(r1, 0, f0 - r1, 1, glass); rect(r1, H - 1, f0 - r1, 1, glass);
+    if (key2 === 'sport' && !wreck) { rect(1, H / 2 - 1 | 0, W - 2, 1, rgb(base, 1.45)); rect(0, 1, 1, H - 2, 'rgb(20,20,20)'); }
+    if (key2 === 'taxi' && !wreck) { rect(((r1 + f0) / 2 | 0) - 1, (H / 2 | 0) - 1, 2, 2, 'rgb(250,250,240)'); }
+    if (key2 === 'police' && !wreck) {
+      rect(r1 + 1, 1, f0 - r1 - 2, H - 2, 'rgb(240,240,245)');
+      rect(((r1 + f0) / 2 | 0) - 1, 1, 2, (H / 2 | 0) - 1, 'rgb(40,90,255)');
+      rect(((r1 + f0) / 2 | 0) - 1, H / 2 | 0, 2, (H / 2 | 0) - 1, 'rgb(255,40,40)');
+      rect(f1 + 1, 0, 1, H, 'rgb(30,60,170)'); rect(r0 - 2, 0, 1, H, 'rgb(30,60,170)');
+      rect(1, 0, W - 2, 1, 'rgb(250,200,30)'); rect(1, H - 1, W - 2, 1, 'rgb(250,200,30)');
+    }
+    // mirrors
+    px(f0 - 1, -1, rgb(base, 0.6)); px(f0 - 1, H, rgb(base, 0.6));
+  }
+  if (!wreck) {
+    px(W - 1, 1, 'rgb(255,250,215)'); px(W - 1, H - 2, 'rgb(255,250,215)');
+    px(0, 1, 'rgb(190,25,25)'); px(0, H - 2, 'rgb(190,25,25)');
+  } else {
+    for (let i = 0; i < W * H / 5; i++) px((hash2(i, t) * W) | 0, (hash2(t, i) * H) | 0, hash2(i, i) < 0.5 ? 'rgb(60,50,44)' : 'rgb(14,12,12)');
+  }
+  const out = { img: cv, w: W, h: H };
+  carCache.set(key, out);
+  return out;
+}
+
+// --------------------------------------------------------------- pedestrians
+const SKINS = [
+  // shirt, pants/shoulders, hair
+  ['#c23b3b', '#2c2c38', '#3a2516'], ['#3b6ec2', '#262626', '#e2c47a'], ['#e0e0e0', '#3d3d55', '#6b4423'],
+  ['#2f8f4e', '#30302c', '#1c1c1c'], ['#d68a1a', '#3a2a20', '#a0522d'], ['#7a3fa0', '#202030', '#f0d090'],
+  ['#1d1d22', '#40404a', '#c8c8c8'], ['#e86aa0', '#30303a', '#2a1a10'], ['#6b8e9e', '#3a3a3a', '#d9b26b'],
+  ['#a7552c', '#22303a', '#111111'],
+  ['#1b2e5c', '#1b2440', '#111a33'], // 10: police
+];
+const pedCache = new Map();
+// frame: 0 stand, 1 step a, 2 step b, 3 dead
+export function pedSprite(skin, frame, shirtOverride) {
+  const key = skin + ':' + frame + ':' + (shirtOverride || '');
+  if (pedCache.has(key)) return pedCache.get(key);
+  const [shirt0, dark, hair] = SKINS[skin] || SKINS[0];
+  const shirt = shirtOverride || shirt0;
+  const cv = mk(9, 9), g = cv.getContext('2d');
+  const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  if (frame === 3) {
+    r(2, 3, 5, 3, shirt); r(1, 1, 2, 2, dark); r(1, 6, 2, 2, dark); r(7, 3, 2, 3, '#e0b090'); r(7, 3, 2, 1, hair);
+    r(6, 1, 1, 2, shirt); r(6, 6, 1, 2, shirt);
+  } else {
+    // facing +x : shoulders vertical, head in middle
+    const sw = frame === 1 ? 1 : frame === 2 ? -1 : 0;
+    // feet
+    if (frame) { r(5 + sw, 3, 1, 1, dark); r(5 - sw, 5, 1, 1, dark); }
+    r(3, 2, 3, 5, shirt);
+    r(3, 2, 1, 5, dark);           // back shading
+    // arms
+    r(4 - sw, 1, 2, 1, shirt); r(4 + sw, 7, 2, 1, shirt);
+    r(5 - sw, 1, 1, 1, '#e0b090'); r(5 + sw, 7, 1, 1, '#e0b090');
+    // head
+    r(4, 3, 2, 3, '#e0b090'); r(4, 3, 1, 3, hair); r(4, 3, 2, 1, hair); r(4, 5, 2, 1, hair);
+    if (skin === 10) { r(4, 3, 2, 3, '#0d1630'); r(5, 4, 1, 1, '#ffd34a'); }
+  }
+  pedCache.set(key, cv);
+  return cv;
+}
+
+// --------------------------------------------------------------- trees
+const treeCache = new Map();
+export function treeSprite(variant, snow) {
+  const key = variant + ':' + (snow > 0.4 ? 1 : 0);
+  if (treeCache.has(key)) return treeCache.get(key);
+  const S = 22, cv = mk(S, S), g = cv.getContext('2d');
+  const id = g.createImageData(S, S), d = id.data;
+  const conifer = variant % 3 === 0;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = x - S / 2 + 0.5, dy = y - S / 2 + 0.5, r = Math.hypot(dx, dy);
+    const ang = Math.atan2(dy, dx);
+    const R = conifer ? 8.5 + Math.cos(ang * 8) * 1.5 : 9 + hash2(x * 3 + variant, y * 7) * 1.6 - 0.8 + Math.sin(ang * 5 + variant) * 0.8;
+    if (r > R) continue;
+    const n = hash2(x + variant * 31, y);
+    // light from top-left
+    const lit = (-dx - dy) / (R * 1.4) + 0.5 - r / R * 0.35 + (n - 0.5) * 0.35;
+    let c;
+    if (conifer) c = lit > 0.7 ? [70, 120, 70] : lit > 0.35 ? [40, 88, 52] : [22, 56, 36];
+    else c = lit > 0.75 ? [118, 160, 72] : lit > 0.45 ? [74, 128, 58] : lit > 0.2 ? [48, 96, 48] : [30, 66, 38];
+    if (snow > 0.4 && lit > 0.45 - (n * 0.3)) c = [228 - n * 20, 234 - n * 20, 242 - n * 10];
+    if (r > R - 1) c = c.map(v => v * 0.6);
+    const i = (y * S + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+  }
+  g.putImageData(id, 0, 0);
+  treeCache.set(key, cv);
+  return cv;
+}
+
+// small radial glow sprite used for lights (pre-rendered, cheap to draw)
+const glowCache = new Map();
+export function glowSprite(color, size = 64) {
+  const key = color + size;
+  if (glowCache.has(key)) return glowCache.get(key);
+  const cv = mk(size, size), g = cv.getContext('2d');
+  const gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gr.addColorStop(0, color); gr.addColorStop(0.35, color.replace(/[\d.]+\)$/, m => (parseFloat(m) * 0.45) + ')'));
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, size, size);
+  glowCache.set(key, cv);
+  return cv;
+}
+
+// headlight cone sprite pointing +x
+let coneCv = null;
+export function coneSprite() {
+  if (coneCv) return coneCv;
+  const W = 128, H = 96; coneCv = mk(W, H); const g = coneCv.getContext('2d');
+  const gr = g.createRadialGradient(0, H / 2, 0, 0, H / 2, W);
+  gr.addColorStop(0, 'rgba(255,245,215,0.95)'); gr.addColorStop(0.5, 'rgba(255,240,200,0.4)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, H / 2 - 4); g.lineTo(W, 0); g.lineTo(W, H); g.lineTo(0, H / 2 + 4); g.closePath(); g.fill();
+  return coneCv;
+}
