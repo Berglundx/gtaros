@@ -5,7 +5,7 @@ REL = 'overturemaps-us-west-2/release/2026-11-18.0'
 BBOX = (16.526, 59.600, 16.570, 59.6205)  # xmin ymin xmax ymax  - Västerås centrum
 THEMES = {'building': 'theme=buildings/type=building', 'segment': 'theme=transportation/type=segment',
           'land_use': 'theme=base/type=land_use', 'water': 'theme=base/type=water', 'land': 'theme=base/type=land',
-          'place': 'theme=places/type=place'}
+          'place': 'theme=places/type=place', 'building_part': 'theme=buildings/type=building_part'}
 s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')
 out = sys.argv[1]
 
@@ -44,4 +44,6 @@ def fetch(name, prefix):
     print(name, sum(len(r[1]) for r in res), 'row groups ->', t.num_rows if t else 0, 'features', flush=True)
     if t: pq.write_table(t, f'{out}/{name}.parquet')
 
-for n, p in THEMES.items(): fetch(n, p)
+only = sys.argv[2:]
+for n, p in THEMES.items():
+    if not only or n in only: fetch(n, p)

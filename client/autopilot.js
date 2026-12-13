@@ -3,6 +3,7 @@
 // → (sometimes) cause trouble → find the next car. Also cycles the weather to show it off.
 import { CAR_TYPES, CAR, MAT, clamp, angDiff } from '../shared/constants.js';
 import { astar } from '../shared/map.js';
+import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR } from '../shared/weapons.js';
 
 export class Autopilot {
   constructor(game) {
@@ -17,14 +18,62 @@ export class Autopilot {
     this.weatherT = 25;
   }
 
+  reset() {
+    this.state = 'seek'; this.targetId = null; this.flow = null; this.path = null; this.pi = 0;
+    this.seekT = 0; this.fT = 0; this.fx = undefined; this.wiggle = 0; this.skip.clear(); this.carId = null; this.pickId = null;
+  }
+
+  // Pick a weapon for the range (same taste as the bots).
+  _weaponFor(d) {
+    const a = this.g.me.ammo;
+    const pref = d < 7 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol] : d < 14 ? [W.electro, W.shotgun, W.mg, W.molotov, W.rocket, W.pistol]
+      : [W.rocket, W.mg, W.grenade, W.pistol];
+    for (const i of pref) if (a[i] > 0) return i;
+    return W.fists;
+  }
+
+  _enemy(players, range) {
+    const me = this.g.me, map = this.g.map;
+    let best = null, bd = range;
+    for (const p of players) {
+      if (p.dead) continue;
+      const d = Math.hypot(p.x - me.x, p.y - me.y);
+      if (d < bd && map.raycast(me.x, me.y, (p.x - me.x) / d, (p.y - me.y) / d, d) >= d - 0.5) { bd = d; best = p; }
+    }
+    return best ? [best, bd] : null;
+  }
+
   update(dt) {
     this.weatherT -= dt;
     if (this.weatherT <= 0) { this.weatherT = 40; this.g.link.send({ type: 'cmd', weather: 1 }); }
   }
 
   // ------------------------------------------------------------ on foot
-  walk(dt, cars, peds) {
+  walk(dt, cars, peds, players = []) {
     const me = this.g.me, map = this.g.map;
+    // ---- deathmatch: fight anyone close, GTA 2 style
+    const en = this._enemy(players, 32);
+    if (en) {
+      const [p, d] = en, w = this._weaponFor(d), wd = WEAPONS[w];
+      me.a = Math.atan2(p.y - me.y, p.x - me.x) + (Math.random() - 0.5) * 0.06;
+      this.strafeT = (this.strafeT || 0) - dt;
+      if (this.strafeT <= 0) { this.strafeT = 0.5 + Math.random(); this.strafe = Math.random() < 0.5 ? -1 : 1; }
+      const ux = Math.cos(me.a), uy = Math.sin(me.a);
+      const fwd = wd.kind === 'proj' && d < 9 ? -1 : d > (wd.range || 30) * 0.8 ? 1 : wd.kind === 'melee' ? 1 : 0;
+      const inRange = d < (wd.range || 30) + (wd.kind === 'proj' ? 0 : 2);
+      return { mx: ux * fwd - uy * this.strafe * 0.8, my: uy * fwd + ux * this.strafe * 0.8, run: true, shoot: inRange, weapon: w, aim: true };
+    }
+    // ---- grab nearby weapons / health
+    const armed = [W.mg, W.shotgun, W.electro, W.flame, W.rocket, W.grenade, W.molotov].some(i => me.ammo[i] > 0);
+    let pk = null, pd = armed ? 22 : 45;
+    for (const q of this.g.pickups) {
+      const [, k, x, y] = q;
+      if (k === PICK_HEALTH && me.hp > 70) continue;
+      if (k === PICK_ARMOR && me.armor > 60) continue;
+      const d = Math.hypot(x - me.x, y - me.y);
+      if (d < pd) { pd = d; pk = q; }
+    }
+    if (pk) { const dir = this._flowDir(pk[2], pk[3]); return { mx: dir[0], my: dir[1], run: true }; }
     if (this.state === 'chaos') {
       this.chaosT -= dt;
       let best = null, bd = 24;
@@ -33,7 +82,7 @@ export class Autopilot {
         const d = Math.hypot(e.x - me.x, e.y - me.y);
         if (d < bd && map.raycast(me.x, me.y, (e.x - me.x) / d, (e.y - me.y) / d, d) >= d - 0.3) { bd = d; best = e; }
       }
-      if (best && this.chaosT > 0) { me.a = Math.atan2(best.y - me.y, best.x - me.x); return { mx: 0, my: 0, shoot: true }; }
+      if (best && this.chaosT > 0) { me.a = Math.atan2(best.y - me.y, best.x - me.x); return { mx: 0, my: 0, shoot: true, aim: true }; }
       this.state = 'seek'; this.targetId = null;
     }
     this.state = 'seek';
@@ -50,7 +99,11 @@ export class Autopilot {
       if (c && this.seekT > 15) this.skip.add(c.id);
       c = this._pickCar(cars); this.targetId = c ? c.id : null; this.seekT = 0; this.flow = null;
     }
-    if (!c) return { mx: Math.cos(this.g.time * 0.3), my: Math.sin(this.g.time * 0.3), run: false };
+    if (!c) { // nothing to steal here: head for the nearest street where traffic flows
+      const g = map.carGraph, n = g.nearest(me.x + Math.cos(this.g.time * 0.05) * 40, me.y + Math.sin(this.g.time * 0.05) * 40, 120);
+      if (n >= 0 && Math.hypot(g.x(n) - me.x, g.y(n) - me.y) > 3) { const dir = this._flowDir(g.x(n), g.y(n)); return { mx: dir[0], my: dir[1], run: true }; }
+      return { mx: Math.cos(this.g.time * 0.3), my: Math.sin(this.g.time * 0.3), run: false };
+    }
     const d = Math.hypot(c.x - me.x, c.y - me.y);
     if (d < CAR_TYPES[c.t].len / 2 + 2) return { mx: 0, my: 0, enter: true };
     const dir = this._flowDir(c.x, c.y);
@@ -117,7 +170,11 @@ export class Autopilot {
   }
 
   // ------------------------------------------------------------ driving
-  drive(dt, car, cars) {
+  drive(dt, car, cars, players = []) {
+    if (this.carId === car.id && this.driveT > 6 && Math.hypot(car.vx, car.vy) < 9) {
+      const en = this._enemy(players, 22);
+      if (en && [W.mg, W.shotgun, W.electro, W.flame, W.rocket].some(i => this.g.me.ammo[i] > 0)) { this._afterCar && this._afterCar(car); return { th: -1, st: 0, hb: 1, exit: true }; }
+    }
     const g = this.g.map.carGraph, me = this.g.me;
     if (this.carId !== car.id) {
       this.carId = car.id; this.path = null; this.driveT = 0; this.maxDrive = 30 + Math.random() * 35;
@@ -141,6 +198,21 @@ export class Autopilot {
     const vf = car.vx * ca + car.vy * sa, sp = Math.hypot(car.vx, car.vy);
 
     if (this.rev > 0) { this.rev -= dt; return { th: -1, st: this.revSt, hb: 0 }; }
+    // final approach: roll straight onto the shop pad and wait there
+    if (this.shop) {
+      const sh = this.shop, d = Math.hypot(sh.x - car.x, sh.y - car.y);
+      if (d < 22 && (!this.path || this.pi >= this.path.length - 2)) {
+        if (d < sh.r - 1.5) {
+          this.shopWait = (this.shopWait || 0) + dt;
+          if (this.shopWait > 6 || this.g.shopDone === sh.id) { this.shop = null; this.shopWait = 0; this.path = null; this.maxDrive = this.driveT + 20; }
+          return { th: vf > 0.5 ? -1 : 0, st: 0, hb: 1 };
+        }
+        const diff = angDiff(car.a, Math.atan2(sh.y - car.y, sh.x - car.x));
+        if (Math.abs(diff) > 2.2) return { th: -0.6, st: -Math.sign(diff), hb: 0 };
+        const want = Math.min(8, d * 0.6);
+        return { th: vf < want ? 0.6 : -0.5, st: clamp(diff * 2.4, -1, 1), hb: 0 };
+      }
+    }
     if (!this.path || this.pi >= this.path.length - 1) this._newPath(car);
     if (!this.path) { this.noPath = (this.noPath || 0) + 1; if (this.noPath > 3) { this.noPath = 0; this._afterCar(false); return { th: 0, st: 0, hb: 1, exit: true }; } return { th: 0, st: 0, hb: 1 }; }
     this.noPath = 0;
@@ -185,6 +257,31 @@ export class Autopilot {
         desired = Math.min(desired, Math.max(0, (f - 6) * 0.9)); if (f < 10 && Math.random() < dt * 0.5) honk = true;
       }
     }
+    // stuck behind someone who is also waiting for us → nudge past after a moment
+    if (desired < 1 && sp < 1 && this.ignore <= 0) { this.queueT = (this.queueT || 0) + dt; if (this.queueT > 1.5) { this.queueT = 0; this.ignore = 3; } }
+    else this.queueT = 0;
+    // pull onto the shop pad and wait for the mechanics
+    let fire = false;
+    if (this.shop) {
+      const sh = this.shop, d = Math.hypot(sh.x - car.x, sh.y - car.y);
+      if (d < 30) desired = Math.min(desired, Math.max(0, (d - 2) * 0.5));
+    }
+    // car weapons: shoot what's in front, drop mines / oil on chasers
+    if (car.cw && car.ca > 0) {
+      const fwd = car.cw <= 2;
+      for (const p of players) {
+        if (p.dead) continue;
+        const ox = p.x - car.x, oy = p.y - car.y, f = ox * ca + oy * sa, l = Math.abs(-ox * sa + oy * ca);
+        if (fwd ? (f > 3 && f < 40 && l < 2.5 + f * 0.05) : (f < -3 && f > -25 && l < 4)) fire = true;
+      }
+      // blast cops in front of us, or whatever is blocking the road (rockets need some distance)
+      if (fwd) for (const o of cars) {
+        if (o.id === car.id || o.wreck || Math.abs(o.x - car.x) > 40 || Math.abs(o.y - car.y) > 40) continue;
+        const ox = o.x - car.x, oy = o.y - car.y, f = ox * ca + oy * sa, l = Math.abs(-ox * sa + oy * ca);
+        if (f > (car.cw === 2 ? 11 : 4) && f < 35 && l < 2.4 && (o.siren || this.queueT > 0.7 || (this.blockN > 0 && f < 14))) fire = true;
+      }
+      if (!fwd && me.wanted >= 2) for (const o of cars) if (o.siren && Math.hypot(o.x - car.x, o.y - car.y) < 25) fire = true;
+    }
     // time to park and get out
     if (this.driveT > this.maxDrive) {
       desired = 0;
@@ -203,13 +300,27 @@ export class Autopilot {
       this.stuck = 0; this.rev = 1.1; this.revSt = -Math.sign(diff || 1); this.stuckN++; this.ignore = 3;
       if (this.stuckN > 4) { this._afterCar(false); return { th: 0, st: 0, hb: 0, exit: true }; }
     }
-    return { th, st, hb, horn: honk };
+    return { th, st, hb, horn: honk, shoot: fire };
   }
 
   _newPath(car) {
     const g = this.g.map.carGraph;
     const start = g.nearest(car.x, car.y, 80);
     if (start < 0) { this.path = null; return; }
+    // shopping trip: car weapons when we can afford them, a respray when the cops are on us
+    const me = this.g.me;
+    if (this.shop && Math.hypot(this.shop.x - car.x, this.shop.y - car.y) >= 22) {
+      const p = astar(g, start, g.nearest(this.shop.x, this.shop.y, 30), 30000);
+      if (p && p.length > 1) { this.path = p; this.pi = 1; return; }
+    }
+    this.shop = null;
+    const want = this.g.map.shops.filter(sh => me.money >= sh.price && (sh.sells === 'respray' ? me.wanted >= 2 : sh.sells === 'repair' ? car.hp < 60 : !car.cw)
+      && Math.hypot(sh.x - car.x, sh.y - car.y) < 900);
+    if (want.length && Math.random() < 0.7) {
+      const sh = want.sort((a, b) => Math.hypot(a.x - car.x, a.y - car.y) - Math.hypot(b.x - car.x, b.y - car.y))[0];
+      const p = astar(g, start, g.nearest(sh.x, sh.y, 30), 30000);
+      if (p && p.length > 1) { this.path = p; this.pi = 1; this.shop = sh; this.maxDrive = Math.max(this.maxDrive, this.driveT + 90); this.g.toast(`Autoplay: heading to ${sh.name}`, 2.5); return; }
+    }
     for (let k = 0; k < 25; k++) {
       const dest = Math.floor(Math.random() * g.n);
       const d = Math.hypot(g.x(dest) - car.x, g.y(dest) - car.y);

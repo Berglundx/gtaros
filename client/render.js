@@ -1,6 +1,9 @@
 // Pixel-art renderer: chunked ground, extruded 3D buildings, lighting, bloom, particles, weather.
 import { MAT, CAR_TYPES, clamp, lerp, hash2 } from '../shared/constants.js';
-import { PPM, carSprite, pedSprite, treeSprite, glowSprite, coneSprite } from './sprites.js';
+import { PPM, carSprite, pedSprite, treeSprite, glowSprite, coneSprite, pickupSprite, underSprite } from './sprites.js';
+import { PICKUP_COLORS } from '../shared/weapons.js';
+import { PROP } from '../shared/props.js';
+import { SHOP_COLORS, SHOP_LABEL, CAR_WEAPONS } from '../shared/shops.js';
 
 const CH = 32;            // chunk size (m)
 const CPX = CH * PPM;     // chunk size (px)
@@ -222,6 +225,9 @@ export class Renderer {
         g.fillStyle = `rgba(10,8,8,${0.75 - r / (4 * PPM) * 0.6})`;
         g.fillRect(Math.round(d.x * PPM - ox + Math.cos(a) * r), Math.round(d.y * PPM - oy + Math.sin(a) * r), 2, 2);
       }
+    } else if (d.k === 'litter') {
+      const cols = ['#d8d0b0', '#c0c8d0', '#8a6a4a', '#b03030', '#3a6a9a'];
+      for (let i = 0; i < 16; i++) { const a = hash2(d.s, i) * 6.283, r = hash2(i, d.s) * 2.2 * PPM; g.fillStyle = cols[i % cols.length]; g.fillRect(Math.round(d.x * PPM - ox + Math.cos(a) * r), Math.round(d.y * PPM - oy + Math.sin(a) * r), 1, 1); }
     } else if (d.k === 'foot') {
       g.fillStyle = 'rgba(120,126,140,0.6)'; g.fillRect(Math.round(d.x * PPM - ox), Math.round(d.y * PPM - oy), 1, 1);
     }
@@ -269,6 +275,14 @@ export class Renderer {
   blood(x, y, n = 10) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 4; this.spawn({ k: 'blood', x, y, z: 0.6, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: Math.random() * 3, life: 0.6, max: 0.6 }); } this.addDecal({ k: 'blood', x, y, s: Math.random() * 1e4 | 0, r: 1.2 }); }
   splash(x, y) { for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 3; this.spawn({ k: 'splash', x, y, z: 0.2, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 2 + Math.random() * 3, life: 0.8, max: 0.8 }); } }
   muzzle(x, y, a) { this.spawn({ k: 'muzzle', x: x + Math.cos(a) * 0.7, y: y + Math.sin(a) * 0.7, z: 1, vx: 0, vy: 0, vz: 0, life: 0.06, max: 0.06 }); }
+  flame(x, y, a, range = 9) {
+    for (let i = 0; i < 3; i++) {
+      const aa = a + (Math.random() - 0.5) * 0.45, sp = range * (1.4 + Math.random() * 0.8);
+      this.spawn({ k: 'fire', x: x + Math.cos(a) * 0.8, y: y + Math.sin(a) * 0.8, z: 0.8, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, vz: 0.5, life: 0.35 + Math.random() * 0.2, max: 0.55, drag: 1 });
+    }
+  }
+  debris(x, y, n, cols) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 2 + Math.random() * 6; this.spawn({ k: 'debris', x, y, z: 0.8, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 2 + Math.random() * 4, life: 1 + Math.random(), max: 2, col: cols[i % cols.length] }); } }
+  bolt(x, y, x1, y1) { this.spawn({ k: 'bolt', x, y, x1, y1, z: 0, vx: 0, vy: 0, vz: 0, life: 0.12, max: 0.12 }); }
   tracer(x, y, a, d) { this.spawn({ k: 'tracer', x, y, a, d, z: 1, vx: 0, vy: 0, vz: 0, life: 0.08, max: 0.08 }); }
   explosion(x, y) {
     this.spawn({ k: 'boom', x, y, z: 0, vx: 0, vy: 0, vz: 0, life: 0.7, max: 0.7 });
@@ -285,6 +299,7 @@ export class Renderer {
       p.life -= dt; if (p.life <= 0) { if (p.k === 'blood' && Math.random() < 0.3) this.addDecal({ k: 'blood', x: p.x, y: p.y, s: Math.random() * 1e4 | 0, r: 0.3 }); continue; }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.k === 'smoke') { p.vx *= 0.98; p.vy *= 0.98; p.vx += (this.wind || 0) * dt; }
+      else if (p.drag) { p.vx *= 1 - 3 * dt; p.vy *= 1 - 3 * dt; }
       else if (p.k !== 'fire' && p.k !== 'boom') { p.vz -= 18 * dt; if (p.z < 0) { p.z = 0; p.vz *= -0.3; p.vx *= 0.6; p.vy *= 0.6; } }
       out.push(p);
     }
@@ -353,7 +368,7 @@ export class Renderer {
       const len = clamp(1.1 / Math.max(0.25, Math.sin(sunUp * Math.PI)), 1, 2.6);
       const ox = -Math.sin(az) * len, oy = Math.cos(az) * len;
       for (const b of blds) {
-        const h = b.h, r = b.r[0]; if (r.length < 6) continue;
+        const h = visH(b.h, Hc), r = b.r[0]; if (r.length < 6) continue;
         sh.beginPath();
         for (let k = 0; k < r.length; k += 2) { const X = tx(r[k] + ox * h), Y = ty(r[k + 1] + oy * h); k ? sh.lineTo(X, Y) : sh.moveTo(X, Y); }
         sh.closePath(); sh.fill();
@@ -381,6 +396,81 @@ export class Renderer {
 
     // ---- entities
     const inView = (x, y, r = 8) => x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r;
+    const pickGlow = [];
+    // shop pads
+    for (const sh of v.shops || []) {
+      if (!inView(sh.x, sh.y, 10)) continue;
+      const col = SHOP_COLORS[sh.sells], X = tx(sh.x), Y = ty(sh.y), r = sh.r * S;
+      const pulse = 0.6 + 0.4 * Math.sin(v.time * 4);
+      ctx.save(); ctx.strokeStyle = col; ctx.globalAlpha = 0.85; ctx.lineWidth = 1; ctx.setLineDash([3, 2]); ctx.lineDashOffset = -v.time * 8;
+      ctx.strokeRect(Math.round(X - r), Math.round(Y - r), Math.round(r * 2), Math.round(r * 2)); ctx.restore();
+      ctx.fillStyle = hexA(col, 0.12 + 0.08 * pulse); ctx.fillRect(Math.round(X - r), Math.round(Y - r), Math.round(r * 2), Math.round(r * 2));
+      pickGlow.push([X, Y, col]); pickGlow.push([X - r, Y - r, col]); pickGlow.push([X + r, Y + r, col]);
+    }
+    // oil slicks
+    for (const [x, y, t] of v.oils || []) {
+      if (!inView(x, y, 4)) continue;
+      const a = Math.min(1, t / 6), X = tx(x), Y = ty(y);
+      ctx.fillStyle = `rgba(8,6,14,${0.75 * a})`; ctx.beginPath(); ctx.ellipse(X, Y, 2.3 * S, 1.7 * S, (x * 7) % 3, 0, 6.283); ctx.fill();
+      ctx.fillStyle = `rgba(120,90,200,${0.25 * a})`; ctx.fillRect(Math.round(X - S), Math.round(Y - S * 0.6), Math.round(S * 1.2), 1);
+    }
+    // mines
+    for (const [id, x, y] of v.mines || []) {
+      if (!inView(x, y, 3)) continue;
+      const X = Math.round(tx(x)), Y = Math.round(ty(y));
+      ctx.fillStyle = '#2a2e26'; ctx.fillRect(X - 1, Y - 1, 3, 3);
+      if ((v.time * 3 + id) % 1 < 0.5) { ctx.fillStyle = '#ff2020'; ctx.fillRect(X, Y, 1, 1); pickGlow.push([X, Y, '#ff2020']); }
+    }
+    // street furniture
+    const PL = m.props.list;
+    for (let gx = Math.floor(x0 / 8) - 1; gx <= Math.floor(x1 / 8) + 1; gx++) for (let gy = Math.floor(y0 / 8) - 1; gy <= Math.floor(y1 / 8) + 1; gy++) {
+      const cell = m.props.grid.get(gx * 4096 + gy); if (!cell) continue;
+      for (const i of cell) {
+        const pr = PL[i], kind = pr[0];
+        const kn = v.knocked && v.knocked.get(i);
+        if (kind === PROP.LAMP && !kn) continue; // upright lamps are drawn in the tall pass
+        const x = kn ? kn.x : pr[1], y = kn ? kn.y : pr[2], a = kn ? kn.a : pr[3];
+        const X = tx(x), Y = ty(y);
+        ctx.save(); ctx.translate(Math.round(X), Math.round(Y)); ctx.rotate(a);
+        const z = S / PPM;
+        if (kind === PROP.LAMP) { // fallen post
+          ctx.fillStyle = '#3a3e46'; ctx.fillRect(0, -0.5, 6 * S, 1); ctx.fillStyle = '#d8d8c8'; ctx.fillRect(6 * S - 1, -1, 2, 2);
+        } else if (kind === PROP.BIN) {
+          if (kn) { ctx.fillStyle = '#244a2c'; ctx.fillRect(-2 * z, -1 * z, 4 * z, 2 * z); ctx.fillStyle = '#111'; ctx.fillRect(2 * z - 1, -1 * z, 1, 2 * z); }
+          else { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-1 * z, -0.5 * z, 3 * z, 3 * z); ctx.fillStyle = '#2f5d38'; ctx.fillRect(-1.5 * z, -1.5 * z, 3 * z, 3 * z); ctx.fillStyle = '#4c8a58'; ctx.fillRect(-1.5 * z, -1.5 * z, 3 * z, 1 * z); }
+        } else if (kind === PROP.BENCH) {
+          ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3 * z + 1, -1 * z + 1, 6 * z, 2 * z);
+          ctx.fillStyle = kn ? '#5a3e24' : '#7a5230'; ctx.fillRect(-3 * z, -1 * z, 6 * z, 2 * z); ctx.fillStyle = '#3a3a3a'; ctx.fillRect(-3 * z, -1 * z, 1 * z, 2 * z); ctx.fillRect(2 * z, -1 * z, 1 * z, 2 * z);
+        } else {
+          ctx.fillStyle = kn ? '#5a5e66' : '#8a8e96'; ctx.fillRect(kn ? -2 * z : -0.5 * z, -0.5 * z, kn ? 4 * z : 1.5 * z, 1.5 * z);
+        }
+        ctx.restore();
+      }
+    }
+    for (const [id, k, x, y] of v.pickups || []) {
+      if (!inView(x, y, 4)) continue;
+      const col = PICKUP_COLORS[k], sp = pickupSprite(k, col);
+      const bob = Math.sin(v.time * 3 + id) * 1.2, sq = Math.abs(Math.cos(v.time * 2.2 + id * 0.7));
+      const w = Math.max(2, Math.round(11 * (S / PPM) * 0.8 * (0.35 + 0.65 * sq))), h = Math.round(11 * (S / PPM) * 0.8);
+      const X = Math.round(tx(x)), Y = Math.round(ty(y) + bob);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(X - 4, Math.round(ty(y)) + 3, 8, 2);
+      ctx.drawImage(sp, X - (w >> 1), Y - (h >> 1), w, h);
+      pickGlow.push([X, Y, col]);
+    }
+    for (const q of v.projs || []) {
+      if (!inView(q.x, q.y, 4)) continue;
+      const X = Math.round(tx(q.x)), Y = Math.round(ty(q.y) - q.z * S * 0.35);
+      if (q.k === 'rocket') {
+        ctx.fillStyle = '#e8e8e8'; ctx.fillRect(X - 1, Y - 1, 3, 2); ctx.fillStyle = '#ffdf80'; ctx.fillRect(X - Math.round(Math.cos(q.a) * 2), Y - Math.round(Math.sin(q.a) * 2), 2, 2);
+        pickGlow.push([X, Y, '#ffb050']);
+        if (Math.random() < 0.8) this.smoke(q.x - Math.cos(q.a), q.y - Math.sin(q.a));
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(Math.round(tx(q.x)) - 1, Math.round(ty(q.y)), 3, 2);
+        ctx.fillStyle = q.k === 'grenade' ? '#3c5a2a' : '#7a5228'; ctx.fillRect(X - 1, Y - 1, 3, 3);
+        if (q.k === 'molotov') { ctx.fillStyle = (v.time * 20 | 0) % 2 ? '#ffd040' : '#ff6a10'; ctx.fillRect(X, Y - 2, 1, 2); pickGlow.push([X, Y, '#ff8a30']); }
+        else if ((v.time * 6 | 0) % 2) { ctx.fillStyle = '#ff3030'; ctx.fillRect(X, Y, 1, 1); }
+      }
+    }
     for (const e of v.peds) if (e.st === 2 && inView(e.x, e.y)) this._drawPed(e, tx, ty);
     for (const c of v.cars) if (inView(c.x, c.y, 14)) this._drawCar(c, tx, ty, S);
     for (const e of v.peds) if (e.st !== 2 && inView(e.x, e.y)) this._drawPed(e, tx, ty);
@@ -393,7 +483,7 @@ export class Renderer {
       const X = tx(p.x), Y = ty(p.y) - p.z * S * 0.3, t = p.life / p.max;
       if (p.k === 'smoke') { const s = (p.s + (1 - t) * 2.2) * S; const c = p.dark ? 40 : 150; ctx.fillStyle = `rgba(${c},${c},${c + 6},${t * 0.45})`; ctx.fillRect(X - s / 2 | 0, Y - s / 2 | 0, s | 0, s | 0); }
       else if (p.k === 'blood') { ctx.fillStyle = '#9a0c10'; ctx.fillRect(X | 0, Y | 0, 1, 1); }
-      else if (p.k === 'debris') { ctx.fillStyle = '#1a1614'; ctx.fillRect(X | 0, Y | 0, 2, 2); }
+      else if (p.k === 'debris') { ctx.fillStyle = p.col || '#1a1614'; ctx.fillRect(X | 0, Y | 0, p.col ? 1 : 2, p.col ? 1 : 2); }
       else if (p.k === 'splash') { ctx.fillStyle = 'rgba(200,225,255,0.8)'; ctx.fillRect(X | 0, Y | 0, 1, 1); }
     }
 
@@ -402,6 +492,8 @@ export class Renderer {
     const L = this.lctx, glow = this.gctx;
     glow.globalCompositeOperation = 'source-over'; glow.clearRect(0, 0, this.glow.width, this.glow.height);
     glow.globalCompositeOperation = 'lighter';
+    for (const [X, Y, col] of pickGlow) { glow.globalAlpha = 0.55 + night * 0.45; const r = 7; glow.drawImage(glowSprite(hexA(col, 0.9)), X / 2 - r, Y / 2 - r, r * 2, r * 2); }
+    glow.globalAlpha = 1;
     if (lights || ambLum < 0.98) {
       L.globalCompositeOperation = 'source-over';
       L.fillStyle = `rgb(${amb[0] | 0},${amb[1] | 0},${amb[2] | 0})`; L.fillRect(0, 0, W, H);
@@ -410,14 +502,16 @@ export class Renderer {
         const li = night;
         // street lamps
         const lampG = glowSprite('rgba(255,190,110,0.85)');
-        for (const l of m.lamps) {
-          if (!inView(l[0], l[1], 12)) continue;
+        for (let li2 = 0; li2 < m.lamps.length; li2++) {
+          const l = m.lamps[li2];
+          if (!inView(l[0], l[1], 12) || (v.knocked && v.knocked.has(li2))) continue;
           L.globalAlpha = li; const r = 9 * S;
           L.drawImage(lampG, tx(l[0]) - r, ty(l[1]) - r, r * 2, r * 2);
           if (wet) { L.globalAlpha = li * 0.5; L.drawImage(lampG, tx(l[0]) - r * 0.25, ty(l[1]), r * 0.5, r * 2.2); }
         }
         // neon spill
         for (const b of blds) if (b._neon !== undefined && b._neonEdge) { const e = b._neonEdge; L.globalAlpha = li * 0.8; const r = 6 * S; L.drawImage(glowSprite(hexA(NEON[b._neon], 0.9)), tx(e[0]) - r, ty(e[1]) - r, r * 2, r * 2); }
+        for (const [X, Y, col] of pickGlow) { L.globalAlpha = li * 0.7; const r = 4 * S; L.drawImage(glowSprite(hexA(col, 0.9)), X - r, Y - r, r * 2, r * 2); }
         // cars
         const cone = coneSprite();
         for (const c of v.cars) {
@@ -468,6 +562,16 @@ export class Renderer {
       else if (p.k === 'spark') E(X, Y, 1, 1, p.col, 1.5);
       else if (p.k === 'muzzle') E(X - 1, Y - 1, 3, 3, '#fff2b0', 3);
       else if (p.k === 'boom') { const r = (1 - t) * 6 * S + 4; ctx.fillStyle = `rgba(255,${200 * t | 0},${80 * t | 0},${t})`; ctx.beginPath(); ctx.arc(X, Y, r, 0, 6.283); ctx.fill(); glow.globalAlpha = 1; glow.fillStyle = `rgba(255,200,120,${t})`; glow.beginPath(); glow.arc(X / 2, Y / 2, r, 0, 6.283); glow.fill(); }
+      else if (p.k === 'bolt') {
+        const X1 = tx(p.x1), Y1 = ty(p.y1), n = 7;
+        const pts = [[X, Y]];
+        for (let i = 1; i < n; i++) { const f = i / n; pts.push([X + (X1 - X) * f + (Math.random() - 0.5) * 6, Y + (Y1 - Y) * f + (Math.random() - 0.5) * 6]); }
+        pts.push([X1, Y1]);
+        for (const [g2, sc, col, lw] of [[ctx, 1, '#e8fbff', 1], [glow, 0.5, '#6ad8ff', 2]]) {
+          g2.globalAlpha = 1; g2.strokeStyle = col; g2.lineWidth = lw; g2.beginPath();
+          pts.forEach(([a, b], i) => i ? g2.lineTo(a * sc, b * sc) : g2.moveTo(a * sc, b * sc)); g2.stroke();
+        }
+      }
       else if (p.k === 'tracer') {
         ctx.strokeStyle = 'rgba(255,240,170,0.9)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + Math.cos(p.a) * p.d * S, Y + Math.sin(p.a) * p.d * S); ctx.stroke();
         glow.globalAlpha = 0.8; glow.strokeStyle = '#ffe9a0'; glow.lineWidth = 1; glow.beginPath(); glow.moveTo(X / 2, Y / 2); glow.lineTo((X + Math.cos(p.a) * p.d * S) / 2, (Y + Math.sin(p.a) * p.d * S) / 2); glow.stroke();
@@ -477,9 +581,9 @@ export class Renderer {
 
     // ---- tall pass: buildings, trees, lamp posts sorted by height
     const tall = [];
-    for (const b of blds) tall.push([Math.min(b.h, Hc * 0.62), 0, b]);
+    for (const b of blds) tall.push([visH(b.h, Hc) + (b.pt ? 0.01 : 0), 0, b]);
     for (const t of m.trees) if (inView(t[0], t[1], 30)) tall.push([6.5, 1, t]);
-    for (const l of m.lamps) if (inView(l[0], l[1], 12)) tall.push([6, 2, l]);
+    for (let i = 0; i < m.lamps.length; i++) { const l = m.lamps[i]; if (inView(l[0], l[1], 12) && !(v.knocked && v.knocked.has(i))) tall.push([6, 2, l]); }
     tall.sort((a, b) => a[0] - b[0]);
     const litFrac = v.clock >= 15 && v.clock < 23 ? 0.5 : v.clock >= 23 || v.clock < 6 ? 0.14 : v.clock < 9 ? 0.35 : 0.05;
     const ctxs = { ctx, glow, tx, ty, S, Hc, camX, camY, ambK, night, lights, litFrac, snow: v.snow, time: v.time };
@@ -521,7 +625,7 @@ export class Renderer {
     const sc = this.sctx, SW = this.screen.width, SH = this.screen.height;
     sc.imageSmoothingEnabled = false; sc.globalCompositeOperation = 'source-over'; sc.globalAlpha = 1;
     sc.drawImage(this.low, 0, 0, W * this.scale, H * this.scale);
-    if (lights || this.parts.some(p => p.k === 'boom')) {
+    if (lights || pickGlow.length || this.parts.some(p => p.k === 'boom' || p.k === 'bolt' || p.k === 'fire')) {
       const gb = this.gbctx; gb.globalCompositeOperation = 'source-over';
       gb.clearRect(0, 0, this.glowB.width, this.glowB.height);
       gb.filter = 'blur(3px)'; gb.drawImage(this.glow, 0, 0); gb.filter = 'none';
@@ -529,6 +633,17 @@ export class Renderer {
       sc.globalAlpha = 0.9; sc.drawImage(this.glowB, 0, 0, W * this.scale, H * this.scale);
       sc.globalAlpha = 0.5; sc.drawImage(this.glow, 0, 0, W * this.scale, H * this.scale);
       sc.globalAlpha = 1; sc.globalCompositeOperation = 'source-over';
+    }
+    // shop signs at screen res
+    sc.font = `${Math.round(9 * this.dpr)}px "Press Start 2P", monospace`; sc.textAlign = 'center';
+    for (const sh of v.shops || []) {
+      if (!inView(sh.x, sh.y, 10)) continue;
+      const X = tx(sh.x) * this.scale, Y = (ty(sh.y) - sh.r * S - 6) * this.scale, col = SHOP_COLORS[sh.sells];
+      sc.shadowColor = col; sc.shadowBlur = 10 * this.dpr;
+      sc.fillStyle = '#000'; sc.fillText(sh.name.toUpperCase(), X + 2, Y + 2); sc.fillStyle = col; sc.fillText(sh.name.toUpperCase(), X, Y);
+      sc.shadowBlur = 0; sc.font = `${Math.round(7 * this.dpr)}px "Press Start 2P", monospace`;
+      sc.fillStyle = '#fff'; sc.fillText(`${SHOP_LABEL[sh.sells]} · $${sh.price}`, X, Y + 13 * this.dpr);
+      sc.font = `${Math.round(9 * this.dpr)}px "Press Start 2P", monospace`;
     }
     // name labels at screen res
     sc.font = `${Math.round(11 * this.dpr)}px "Press Start 2P", monospace`; sc.textAlign = 'center';
@@ -543,13 +658,22 @@ export class Renderer {
   screenToWorld(sx, sy) { const c = this.cam; return [(sx * this.dpr / this.scale - this.W / 2) / c.S + c.x, (sy * this.dpr / this.scale - this.H / 2) / c.S + c.y]; }
 
   _drawCar(c, tx, ty, S) {
-    const ctx = this.ctx, sp = carSprite(c.t, c.col, c.wreck);
+    const ctx = this.ctx, roll = c.roll || 0;
+    const under = c.up || (roll && Math.cos(roll) < 0);
+    const sp = under ? underSprite(c.t) : carSprite(c.t, c.col, c.wreck);
     const X = tx(c.x), Y = ty(c.y);
     const z = S / PPM;
+    const sy = roll && !c.up ? Math.max(0.18, Math.abs(Math.cos(roll))) : 1, lift = roll && !c.up ? Math.abs(Math.sin(roll)) * 4 * z : 0;
     ctx.save(); ctx.translate(Math.round(X), Math.round(Y)); ctx.rotate(c.a);
-    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-sp.w / 2 * z + 1, -sp.h / 2 * z + 1.5, sp.w * z, sp.h * z);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-sp.w / 2 * z + 1 + lift * 0.5, -sp.h / 2 * z + 1.5 + lift, sp.w * z, sp.h * z);
     if (c.sinkT) ctx.globalAlpha = Math.max(0, 1 - c.sinkT / 3);
+    ctx.scale(1 + lift * 0.02, sy);
     ctx.drawImage(sp.img, -(sp.w / 2 + 1) * z, -(sp.h / 2 + 1) * z, (sp.w + 2) * z, (sp.h + 2) * z);
+    if (c.cw && !under) { // roof-mounted weapon
+      const cw = CAR_WEAPONS[c.cw];
+      ctx.fillStyle = '#1a1c22'; ctx.fillRect(-1 * z, -1 * z, 3 * z, 2 * z);
+      ctx.fillStyle = cw.color; if (cw.key === 'cmg' || cw.key === 'crocket') ctx.fillRect(1.5 * z, -0.5 * z, (cw.key === 'cmg' ? 3 : 2) * z, 1 * z); else ctx.fillRect(-sp.w / 2 * z, -0.5 * z, 2 * z, 1 * z);
+    }
     ctx.globalAlpha = 1;
     ctx.restore();
   }
@@ -597,9 +721,10 @@ export class Renderer {
     // per-building constants
     if (b._fac === undefined) {
       const hh = hash2(b.i, 77);
-      b._fac = FACADES[(hh * FACADES.length) | 0];
+      b._fac = b.fc ? hx(b.fc) : FACADES[(hh * FACADES.length) | 0];
+      if ((b.rf === 'gable' || b.rf === 'hip') && b.r.length === 1) b._ridge = ridgeOf(b.r[0]);
       b._roof = hx(b.c);
-      b._neon = (hash2(b.i, 5) < 0.14 && b.h > 7 && b.h < 40) ? (hash2(b.i, 9) * NEON.length) | 0 : undefined;
+      b._neon = (!b.fc && hash2(b.i, 5) < 0.14 && b.h > 7 && b.h < 40) ? (hash2(b.i, 9) * NEON.length) | 0 : undefined;
       b._sign = [];
       for (const ring of b.r) { let s = 0; for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; s += ring[i] * ring[j + 1] - ring[j] * ring[i + 1]; } b._sign.push(s > 0 ? 1 : -1); }
     }
@@ -621,13 +746,21 @@ export class Renderer {
     }
     walls.sort((a, b2) => b2[7] - a[7]);
     const litK = 0.5 + 0.5 * (1 - o.night);
+    const flood = b.fl && lights ? o.night * 0.85 : 0;
+    const wk = flood ? [lerp(ambK[0], 1.0, flood), lerp(ambK[1], 0.86, flood), lerp(ambK[2], 0.66, flood)] : ambK;
     for (const w of walls) {
       const [ax, ay, cx, cy, nx, ny, len] = w;
       const shade = 0.52 + 0.42 * Math.max(0, nx * -0.6 + ny * 0.8) * litK + 0.06;
-      ctx.fillStyle = `rgb(${fac[0] * shade * ambK[0] | 0},${fac[1] * shade * ambK[1] | 0},${fac[2] * shade * ambK[2] | 0})`;
+      ctx.fillStyle = `rgb(${fac[0] * shade * wk[0] | 0},${fac[1] * shade * wk[1] | 0},${fac[2] * shade * wk[2] | 0})`;
       ctx.beginPath(); ctx.moveTo(bx(ax), by(ay)); ctx.lineTo(bx(cx), by(cy)); ctx.lineTo(rx(cx), ry(cy)); ctx.lineTo(rx(ax), ry(ay)); ctx.closePath(); ctx.fill();
+      if (flood) { // floodlight wash: bright at the base, fading upwards
+        const gr = ctx.createLinearGradient(bx(ax), by(ay), rx(ax), ry(ay));
+        gr.addColorStop(0, `rgba(255,214,150,${0.35 * flood})`); gr.addColorStop(1, 'rgba(255,214,150,0)');
+        ctx.fillStyle = gr; ctx.fill();
+      }
+      if (b.wn && b.wn !== 'none' && len >= 2) { this._lmWindows(b, h, ax, ay, cx, cy, len, o, wk); }
       // windows: perspective quads, batched per wall (one path per colour)
-      if (h >= 4.5 && len >= 2.4) {
+      else if (!b.wn && h >= 4.5 && len >= 2.4) {
         const floors = Math.max(1, Math.floor((h - 1) / 3.1));
         const nwin = Math.max(1, Math.floor(len / 3));
         const hw = Math.min(0.65, len / nwin * 0.3) / len;
@@ -671,10 +804,12 @@ export class Renderer {
     // roof
     let rc = b._roof;
     if (o.snow > 0.15) { const s = clamp(o.snow * 0.75, 0, 0.62); rc = rc.map((v, i) => lerp(v, [226, 232, 240][i], s)); }
-    ctx.fillStyle = `rgb(${rc[0] * ambK[0] | 0},${rc[1] * ambK[1] | 0},${rc[2] * ambK[2] | 0})`;
+    const rk = flood ? [lerp(ambK[0], 0.8, flood * 0.6), lerp(ambK[1], 0.72, flood * 0.6), lerp(ambK[2], 0.6, flood * 0.6)] : ambK;
+    ctx.fillStyle = `rgb(${rc[0] * rk[0] | 0},${rc[1] * rk[1] | 0},${rc[2] * rk[2] | 0})`;
     ctx.beginPath();
     for (const r of b.r) { for (let i = 0; i < r.length; i += 2) { const X = rx(r[i]), Y = ry(r[i + 1]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.closePath(); }
     ctx.fill('evenodd');
+    if (b.rf) { this._lmRoof(b, h, k, rx, ry, rc, { ...o, ambK: rk }); return; }
     // roof texture anchored to the world at roof height
     if (!this._roofPat) this._roofPat = this._roofTex.map(c => ctx.createPattern(c, 'repeat'));
     const bbA = (b.bb[2] - b.bb[0]) * (b.bb[3] - b.bb[1]);
@@ -699,6 +834,134 @@ export class Renderer {
     }
     // occlude glow behind this roof
     if (lights) {
+      glow.globalCompositeOperation = 'destination-out'; glow.globalAlpha = 1; glow.fillStyle = '#000'; glow.beginPath();
+      for (const r of b.r) { for (let i = 0; i < r.length; i += 2) { const X = rx(r[i]) / 2, Y = ry(r[i + 1]) / 2; i ? glow.lineTo(X, Y) : glow.moveTo(X, Y); } glow.closePath(); }
+      glow.fill('evenodd'); glow.globalCompositeOperation = 'lighter';
+    }
+  }
+
+  // Landmark windows: arch (church), glass (curtain wall), band (ribbon windows)
+  _lmWindows(b, h, ax, ay, cx, cy, len, o, wk) {
+    const { ctx, glow, S, camX, camY } = o, W2 = this.W / 2, H2 = this.H / 2;
+    const P = (t, z) => { const kk = o.Hc / (o.Hc - Math.min(z, o.Hc * 0.66)); return [(ax + (cx - ax) * t - camX) * S * kk + W2, (ay + (cy - ay) * t - camY) * S * kk + H2]; };
+    const quad = (path, t0, t1, z0, z1, arch) => {
+      const a0 = P(t0, z0), a1 = P(t1, z0), a2 = P(t1, z1), a3 = P(t0, z1);
+      path.moveTo(a0[0], a0[1]); path.lineTo(a1[0], a1[1]); path.lineTo(a2[0], a2[1]);
+      if (arch) { const ap = P((t0 + t1) / 2, z1 + arch); path.lineTo(ap[0], ap[1]); }
+      path.lineTo(a3[0], a3[1]); path.closePath();
+    };
+    const dark = new Path2D(), lit = new Path2D();
+    let nl = 0;
+    const night = o.lights ? o.night : 0;
+    if (b.wn === 'arch') {
+      const n = Math.max(1, Math.floor(len / 4.5)), hw = Math.min(0.7, len / n * 0.2) / len;
+      if (b.pt) { // belfry openings near the top of the tower
+        for (let q = 0; q < 2; q++) { const t = (q + 1) / 3; quad(night > 0.1 ? lit : dark, t - 0.09, t + 0.09, h - 5, h - 2, 0.8); }
+        quad(dark, 0.42, 0.58, 2, 5.5, 1.2);
+      } else {
+        const z0 = 2.5, z1 = Math.max(z0 + 2, h - 4);
+        for (let q = 0; q < n; q++) { const t = (q + 0.5) / n; quad(night > 0.1 ? lit : dark, t - hw, t + hw, z0, z1, 1.2); nl++; }
+      }
+      ctx.fillStyle = `rgb(${40 * wk[0] + 10 | 0},${46 * wk[1] + 10 | 0},${58 * wk[2] + 14 | 0})`; ctx.fill(dark);
+      if (night > 0.1) {
+        const g = ctx.createLinearGradient(...P(0, 2), ...P(1, 2)); g.addColorStop(0, '#ffb24a'); g.addColorStop(0.5, '#ff5a7a'); g.addColorStop(1, '#5aa0ff');
+        ctx.fillStyle = g; ctx.globalAlpha = 0.5 + night * 0.5; ctx.fill(lit); ctx.globalAlpha = 1;
+        glow.save(); glow.scale(0.5, 0.5); glow.globalAlpha = 0.7 * night; glow.fillStyle = '#ffb060'; glow.fill(lit); glow.restore();
+      }
+      return;
+    }
+    const floors = Math.max(1, Math.floor((h - 1) / 3.1));
+    const glass = b.wn === 'glass';
+    const nwin = glass ? Math.max(1, Math.floor(len / 1.6)) : 1;
+    const gap = glass ? 0.12 : 0.04;
+    for (let f = 0; f < floors; f++) {
+      const z0 = (glass ? 0.4 : 1.1) + f * 3.1, z1 = z0 + (glass ? 2.5 : 1.3); if (z1 > h - 0.3) break;
+      for (let q = 0; q < nwin; q++) {
+        const t0 = q / nwin + gap / nwin, t1 = (q + 1) / nwin - gap / nwin;
+        const hsh = hash2(b.i * 131 + f * 17, q * 7 + 3);
+        if (night > 0.05 && hsh < o.litFrac * (glass ? 1.15 : 1.3)) { quad(lit, t0, t1, z0, z1); nl++; } else quad(dark, t0, t1, z0, z1);
+      }
+    }
+    const sky = glass ? [120, 170, 210] : [60, 76, 98];
+    const g0 = o.lights ? 0.45 : 0.85;
+    ctx.fillStyle = `rgb(${sky[0] * g0 * wk[0] | 0},${sky[1] * g0 * wk[1] | 0},${sky[2] * g0 * wk[2] | 0})`; ctx.fill(dark);
+    if (nl) {
+      ctx.fillStyle = glass ? '#a9d2f0' : '#ffe2a8'; ctx.fill(lit);
+      glow.save(); glow.scale(0.5, 0.5); glow.globalAlpha = 0.55 * night; glow.fillStyle = glass ? '#9cc8ff' : '#ffcc80'; glow.fill(lit); glow.restore();
+    }
+  }
+
+  // Landmark roofs: gable/hip ridge, copper spire, glowing crown
+  _lmRoof(b, h, k, rx, ry, rc, o) {
+    const { ctx, glow, ambK, S, camX, camY } = o, W2 = this.W / 2, H2 = this.H / 2;
+    const roofPath = () => { ctx.beginPath(); for (const r of b.r) { for (let i = 0; i < r.length; i += 2) { const X = rx(r[i]), Y = ry(r[i + 1]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.closePath(); } };
+    const col = (c, m = 1) => `rgb(${Math.min(255, c[0] * m) * ambK[0] | 0},${Math.min(255, c[1] * m) * ambK[1] | 0},${Math.min(255, c[2] * m) * ambK[2] | 0})`;
+    if (b._ridge) {
+      const [x0, y0, x1, y1, hw] = b._ridge;
+      const rise = Math.min(hw * 0.5, 4), hz = Math.min(h + rise, o.Hc * 0.7), kk = o.Hc / (o.Hc - hz);
+      const RX = x => (x - camX) * S * kk + W2, RY = y => (y - camY) * S * kk + H2;
+      const inset = b.rf === 'hip' ? hw * 0.9 : 0;
+      const L = Math.hypot(x1 - x0, y1 - y0) || 1, ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+      const p0 = [x0 + ux * inset, y0 + uy * inset], p1 = [x1 - ux * inset, y1 - uy * inset];
+      // shade the half facing away from the light
+      ctx.save(); roofPath(); ctx.clip('evenodd');
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      const nx = -uy, ny = ux, far = 400;
+      ctx.beginPath();
+      ctx.moveTo(RX(p0[0]) - ux * far, RY(p0[1]) - uy * far); ctx.lineTo(RX(p1[0]) + ux * far, RY(p1[1]) + uy * far);
+      ctx.lineTo(RX(p1[0]) + ux * far + nx * far, RY(p1[1]) + uy * far + ny * far); ctx.lineTo(RX(p0[0]) - ux * far + nx * far, RY(p0[1]) - uy * far + ny * far);
+      ctx.fill();
+      // copper seams
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)'; ctx.lineWidth = 1;
+      for (let t = 0.04; t < 1; t += Math.max(0.03, 3 / L)) { const qx = x0 + (x1 - x0) * t, qy = y0 + (y1 - y0) * t; ctx.beginPath(); ctx.moveTo(RX(qx), RY(qy)); ctx.lineTo(rx(qx + nx * hw * 1.3), ry(qy + ny * hw * 1.3)); ctx.moveTo(RX(qx), RY(qy)); ctx.lineTo(rx(qx - nx * hw * 1.3), ry(qy - ny * hw * 1.3)); ctx.stroke(); }
+      ctx.restore();
+      ctx.strokeStyle = col(rc, 1.35); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(RX(p0[0]), RY(p0[1])); ctx.lineTo(RX(p1[0]), RY(p1[1])); ctx.stroke();
+      if (b.rf === 'hip') {
+        ctx.lineWidth = 1; ctx.strokeStyle = col(rc, 1.15);
+        for (const [px, py, s0] of [[p0[0], p0[1], -1], [p1[0], p1[1], 1]]) for (const sd of [-1, 1]) {
+          ctx.beginPath(); ctx.moveTo(RX(px), RY(py)); ctx.lineTo(rx(px + ux * s0 * inset + nx * sd * hw), ry(py + uy * s0 * inset + ny * sd * hw)); ctx.stroke();
+        }
+      }
+    } else if (b.rf === 'spire') {
+      const az = Math.min(h + Math.max(4, ((b.sp || b.h + 10) - b.h) * 0.3), o.Hc * 0.62), ka = o.Hc / (o.Hc - az);
+      const AX = (b.cx - camX) * S * ka + W2, AY = (b.cy - camY) * S * ka + H2;
+      const r = b.r[0], faces = [];
+      for (let i = 0; i < r.length; i += 2) {
+        const j = (i + 2) % r.length, mx = (r[i] + r[j]) / 2, my = (r[i + 1] + r[j + 1]) / 2;
+        const nx = mx - b.cx, ny = my - b.cy, nl = Math.hypot(nx, ny) || 1;
+        faces.push([r[i], r[i + 1], r[j], r[j + 1], nx / nl, ny / nl, (camX - mx) ** 2 + (camY - my) ** 2]);
+      }
+      faces.sort((a, c) => c[6] - a[6]);
+      for (const [ax, ay, cx, cy, nx, ny] of faces) {
+        const sh = 0.6 + 0.5 * Math.max(0, nx * -0.6 + ny * 0.8);
+        ctx.fillStyle = col(rc, sh);
+        ctx.beginPath(); ctx.moveTo(rx(ax), ry(ay)); ctx.lineTo(rx(cx), ry(cy)); ctx.lineTo(AX, AY); ctx.closePath(); ctx.fill();
+      }
+      // gilded orb + cross at the tip
+      ctx.fillStyle = '#ffd86a'; ctx.fillRect(Math.round(AX) - 1, Math.round(AY) - 1, 2, 2);
+      if (o.lights) { glow.globalAlpha = 0.9 * o.night; glow.fillStyle = '#ffcc66'; glow.fillRect(AX / 2 - 1, AY / 2 - 1, 2, 2); glow.globalAlpha = 1; }
+      // spire occludes glow behind it
+      return;
+    } else if (b.rf === 'crown') {
+      // sky bar: glowing ring around the top, inner dark deck
+      ctx.save(); roofPath(); ctx.clip('evenodd');
+      ctx.strokeStyle = col(rc, 0.6); ctx.lineWidth = 3 * S / PPM; roofPath(); ctx.stroke(); ctx.restore();
+      ctx.fillStyle = col(rc, 1.5); ctx.beginPath();
+      { const r = b.r[0]; for (let i = 0; i < r.length; i += 2) { const X = rx(lerp(b.cx, r[i], 0.72)), Y = ry(lerp(b.cy, r[i + 1], 0.72)); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.closePath(); ctx.fill(); }
+      const neon = b.fc === '#5d86a6' ? '#5ef0ff' : '#ff4fd8';
+      const on = o.lights ? 1 : 0.55;
+      roofPath(); ctx.strokeStyle = on > 0.6 ? neon : `rgb(${150 * ambK[0] | 0},${200 * ambK[1] | 0},${210 * ambK[2] | 0})`; ctx.lineWidth = 1; ctx.stroke();
+      if (o.lights) {
+        glow.save(); glow.scale(0.5, 0.5); glow.globalAlpha = Math.max(0.4, o.night); glow.strokeStyle = neon; glow.lineWidth = 3;
+        glow.beginPath(); for (const r of b.r) { for (let i = 0; i < r.length; i += 2) { const X = rx(r[i]), Y = ry(r[i + 1]); i ? glow.lineTo(X, Y) : glow.moveTo(X, Y); } glow.closePath(); } glow.stroke(); glow.restore();
+      }
+      // antenna / helipad mark
+      ctx.fillStyle = col([230, 230, 230]); const X = rx(b.cx), Y = ry(b.cy); ctx.fillRect(Math.round(X) - 1, Math.round(Y) - 1, 3, 3);
+      if (o.lights && (o.time * 1.2 | 0) % 2) { ctx.fillStyle = '#ff2030'; ctx.fillRect(Math.round(X), Math.round(Y), 1, 1); glow.globalAlpha = 1; glow.fillStyle = '#ff2030'; glow.fillRect(X / 2 - 1, Y / 2 - 1, 2, 2); }
+    }
+    roofPath(); ctx.strokeStyle = `rgba(0,0,0,${0.35 * ambK[1]})`; ctx.lineWidth = 1; ctx.stroke();
+    if (o.lights) {
       glow.globalCompositeOperation = 'destination-out'; glow.globalAlpha = 1; glow.fillStyle = '#000'; glow.beginPath();
       for (const r of b.r) { for (let i = 0; i < r.length; i += 2) { const X = rx(r[i]) / 2, Y = ry(r[i + 1]) / 2; i ? glow.lineTo(X, Y) : glow.moveTo(X, Y); } glow.closePath(); }
       glow.fill('evenodd'); glow.globalCompositeOperation = 'lighter';
@@ -741,6 +1004,27 @@ export class Renderer {
       }
     }
   }
+}
+
+// Visual (drawn) height: compress tall buildings so the pseudo-3D perspective stays readable.
+function visH(h, Hc, cap = 0.6) { return Math.min(h > 18 ? 18 + (h - 18) * 0.45 : h, Hc * cap); }
+
+// Long axis of a footprint's minimum bounding box: [x0, y0, x1, y1, halfWidth] (ridge line)
+function ridgeOf(r) {
+  let best = null;
+  for (let i = 0; i < r.length; i += 2) {
+    const j = (i + 2) % r.length, dx = r[j] - r[i], dy = r[j + 1] - r[i + 1], L = Math.hypot(dx, dy); if (L < 0.5) continue;
+    const ux = dx / L, uy = dy / L;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (let q = 0; q < r.length; q += 2) { const a = r[q] * ux + r[q + 1] * uy, b = -r[q] * uy + r[q + 1] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+    const area = (a1 - a0) * (b1 - b0);
+    if (!best || area < best[0]) best = [area, ux, uy, a0, a1, b0, b1];
+  }
+  let [, ux, uy, a0, a1, b0, b1] = best;
+  if (b1 - b0 > a1 - a0) { [ux, uy] = [-uy, ux]; [a0, a1, b0, b1] = [b0, b1, -a1, -a0]; }
+  const bm = (b0 + b1) / 2;
+  const P = a => [a * ux - bm * uy, a * uy + bm * ux];
+  return [...P(a0), ...P(a1), (b1 - b0) / 2];
 }
 
 function hexA(h, a) { const [r, g, b] = hx(h); return `rgba(${r},${g},${b},${a})`; }

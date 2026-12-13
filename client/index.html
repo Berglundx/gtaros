@@ -47,6 +47,22 @@
   #hpfill { height: 100%; width: 100%; background: linear-gradient(#ff5b5b, #b81d1d); transition: width .2s; }
   #clock { position: absolute; top: 44px; right: 18px; font-size: 13px; text-shadow: 2px 2px 0 #000; color: #cfe3ff; }
   #netinfo { position: absolute; top: 66px; right: 18px; font-size: 8px; color: #9fb; text-shadow: 1px 1px 0 #000; }
+  #armor { position: absolute; top: 37px; right: 18px; width: 200px; height: 5px; border: 2px solid #000; border-top: 0; background: #0a1430; display: none; }
+  #armorfill { height: 100%; width: 0; background: linear-gradient(90deg, #4a9cff, #8fd0ff); box-shadow: 0 0 8px #4a9cff; }
+  #weapon { position: absolute; top: 84px; left: 16px; display: flex; align-items: center; gap: 10px; text-shadow: 2px 2px 0 #000; }
+  #wicon { width: 44px; height: 44px; border: 2px solid #000; background: rgba(10,12,22,.7); box-shadow: 0 0 0 2px rgba(255,255,255,.2); image-rendering: pixelated; }
+  #wname { font-size: 10px; } #wammo { font-size: 16px; margin-top: 6px; color: #fff; }
+  #frags { position: absolute; top: 140px; left: 18px; font-size: 10px; color: #ffe14a; text-shadow: 2px 2px 0 #000, 0 0 10px rgba(255,225,74,.5); line-height: 1.8; }
+  #frags .lead { color: #cfe3ff; font-size: 8px; }
+  #feed { position: absolute; top: 86px; right: 18px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 8px; }
+  #feed div { background: rgba(0,0,0,.55); padding: 4px 6px; text-shadow: 1px 1px 0 #000; animation: feedin .25s ease; transition: opacity .6s; }
+  #feed div.out { opacity: 0; }
+  @keyframes feedin { from { transform: translateX(30px); opacity: 0; } }
+  #place { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; opacity: 0; pointer-events: none; white-space: nowrap; }
+  #place .t { font-size: clamp(18px, 4vw, 40px); color: #fff; text-shadow: 4px 4px 0 #000, 0 0 24px rgba(255,214,140,.8); }
+  #place .s { font-size: 9px; color: var(--yellow); margin-top: 10px; text-shadow: 2px 2px 0 #000; }
+  #place.show { animation: place 5s ease forwards; }
+  @keyframes place { 0% { opacity: 0; transform: translate(-50%, 14px); } 12%, 78% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
   #carhud { display: none; position: absolute; left: 18px; bottom: 18px; }
   #carname { font-size: 10px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan), 2px 2px 0 #000; }
   #speed { font-size: 24px; margin: 8px 0; text-shadow: 3px 3px 0 #000, 0 0 14px rgba(255,79,216,.6); color: #fff; }
@@ -66,9 +82,9 @@
   #scores { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(8,6,20,.88); border: 2px solid var(--cyan); padding: 18px; box-shadow: 0 0 30px rgba(65,226,255,.3); }
   #scores table { border-collapse: collapse; font-size: 11px; } #scores td, #scores th { padding: 7px 14px; text-align: left; } #scores th { color: var(--cyan); }
   #bigmap { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border: 3px solid #000; box-shadow: 0 0 40px rgba(0,0,0,.8); image-rendering: pixelated; }
-  #help { position: absolute; left: 18px; top: 92px; font-size: 8px; line-height: 2; color: #cbd; background: rgba(8,6,20,.7); padding: 10px 12px; display: none; text-shadow: 1px 1px 0 #000; }
+  #help { position: absolute; left: 18px; top: 190px; font-size: 8px; line-height: 2; color: #cbd; background: rgba(8,6,20,.7); padding: 10px 12px; display: none; text-shadow: 1px 1px 0 #000; }
   #help.show { display: block; } #help b { color: var(--yellow); font-weight: normal; }
-  #hint { position: absolute; left: 18px; top: 92px; font-size: 8px; color: #9b93c9; text-shadow: 1px 1px 0 #000; }
+  #hint { position: absolute; left: 18px; top: 190px; font-size: 8px; color: #9b93c9; text-shadow: 1px 1px 0 #000; }
   #help.show + #hint { display: none; }
   #autobtn { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; font: inherit; font-size: 11px;
     min-height: 44px; padding: 10px 16px; background: rgba(8,6,20,.75); color: #fff; border: 2px solid var(--cyan); cursor: pointer; box-shadow: 0 0 12px rgba(65,226,255,.35); }
@@ -78,7 +94,8 @@
   #menu button#autoplay { border-color: var(--yellow); box-shadow: 0 0 14px rgba(255,225,74,.35); }
   #menu button#autoplay:hover { background: var(--yellow); color: #000; }
   @media (max-width: 700px) { #money { font-size: 15px; } #wanted { top: 40px; font-size: 16px; } #hp { width: 110px; } #minimap { width: 130px; height: 130px; }
-    #help, #hint { display: none !important; } #autobtn { top: auto; bottom: 16px; left: 16px; transform: none; } #autobadge { display: none !important; } #carhud { bottom: 76px; } }
+    #help, #hint { display: none !important; } #armor { width: 110px; } #weapon { top: 70px; } #wicon { width: 32px; height: 32px; } #wname { font-size: 7px; } #wammo { font-size: 12px; }
+    #frags { top: 112px; font-size: 8px; } #feed { top: 84px; font-size: 7px; } #autobtn { top: auto; bottom: 16px; left: 16px; transform: none; } #autobadge { display: none !important; } #carhud { bottom: 76px; } }
 </style>
 </head>
 <body>
@@ -91,13 +108,19 @@
   <div id="money">$0000000</div>
   <div id="wanted"></div>
   <div id="hp"><div id="hpfill"></div></div>
+  <div id="armor"><div id="armorfill"></div></div>
   <div id="clock">--:--</div>
+  <div id="weapon"><canvas id="wicon" width="22" height="22"></canvas><div><div id="wname">PISTOL</div><div id="wammo">30</div></div></div>
+  <div id="frags"></div>
+  <div id="feed"></div>
+  <div id="place"><div class="t"></div><div class="s"></div></div>
   <div id="netinfo"></div>
   <div id="help">
     <b>WASD / ARROWS</b> walk · drive<br>
     <b>SHIFT</b> run · <b>SPACE</b> handbrake<br>
     <b>E / ENTER</b> steal car · get out<br>
     <b>F / CTRL / CLICK</b> shoot (mouse aims)<br>
+    <b>Z / X / WHEEL / 1-9</b> switch weapon<br>
     <b>Q</b> horn · <b>G</b> police siren<br>
     <b>M</b> map · <b>TAB</b> players<br>
     <b>N</b> change weather · <b>T</b> +1 hour<br>
@@ -106,7 +129,7 @@
   </div>
   <div id="hint">H = help · P = autoplay</div>
   <button id="autobtn">▶ AUTOPLAY</button>
-  <div id="autobadge">AUTOPLAY · press any key or tap STOP to take over</div>
+  <div id="autobadge">AUTOPLAY · tap the screen to jump to a new place · any key takes over</div>
   <div id="carhud"><div id="carname"></div><div id="speed">0 km/h</div><div id="carhpbox"><div id="carhp"></div></div></div>
   <canvas id="minimap" width="190" height="190"></canvas>
   <div id="street"></div>
@@ -126,7 +149,7 @@
     <button id="offline">▶ PLAY OFFLINE</button>
   </div>
   <div class="row"><button id="autoplay">◉ WATCH AUTOPLAY</button></div>
-  <div id="keys"><b>WASD</b> move/drive · <b>E</b> steal car · <b>F</b>/click shoot · <b>SPACE</b> handbrake · <b>SHIFT</b> run · <b>Q</b> horn · <b>M</b> map · <b>N</b> weather · <b>T</b> time · <b>H</b> help</div>
+  <div id="keys"><b>WASD</b> move/drive · <b>E</b> steal car · <b>F</b>/click shoot · <b>Z/X</b> weapon · <b>SPACE</b> handbrake · <b>SHIFT</b> run · <b>Q</b> horn · <b>M</b> map · <b>N</b> weather · <b>T</b> time · <b>H</b> help</div>
   <div class="attr">Map data © OpenStreetMap contributors · Overture Maps Foundation (ODbL)</div>
 </div>
 

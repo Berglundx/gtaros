@@ -3,15 +3,23 @@
 import { CAR_TYPES, CAR, CAR_COLORS, NET, DAY_LENGTH, WEATHER, clamp, angDiff, mulberry32, MAT } from './constants.js';
 import { stepCar, collideCars, moveWalker, carCircles, circleVsCar } from './physics.js';
 import { astar } from './map.js';
+import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, startAmmo, makeProjectile, stepProjectile } from './weapons.js';
+import { PROP, PROP_INFO } from './props.js';
+import { CAR_WEAPONS } from './shops.js';
+const CW = Object.fromEntries(CAR_WEAPONS.map((w, i) => [w ? w.key : '', i]));
+
+const BOT_NAMES = ['Sven', 'Agneta', 'Lasse', 'Birgitta', 'Kalle', 'Pernilla', 'Janne', 'Maja', 'Bosse', 'Lotta'];
+const PROJ_KINDS = ['rocket', 'grenade', 'molotov'];
 
 const NO_INPUT = { th: 0, st: 0, hb: 0 };
 const PLAYER_COLORS = ['#ff4fd8', '#41e2ff', '#ffe14a', '#7dff5a', '#ff8a3d', '#b48cff', '#ff4a4a', '#4affc3'];
 const r2 = v => Math.round(v * 100) / 100;
 
 export class World {
-  constructor(map, { send, seed = 1234 } = {}) {
+  constructor(map, { send, seed = 1234, bots = 0, fragLimit = 10 } = {}) {
     this.map = map;
-    this.send = send || (() => {});
+    this._send = send || (() => {});
+    this.send = (pid, m) => { const p = this.players.get(pid); if (p && p.bot) return; this._send(pid, m); };
     this.rng = mulberry32(seed);
     this.players = new Map();
     this.cars = new Map();
@@ -24,6 +32,12 @@ export class World {
     this.snow = 0.4;                   // ground snow cover 0..1 (December in Västerås)
     this.events = [];
     this._spawnParkedCars();
+    // weapons & deathmatch
+    this.pickups = new Map(); this.projs = []; this.fires = [];
+    this.knocked = new Map(); this.mines = []; this.oils = [];
+    this.fragLimit = fragLimit; this.roundEnd = 0; this.nextBot = 9001;
+    this._spawnPickups();
+    for (let i = 0; i < bots; i++) this.addBot();
   }
 
   id() { return this.nextId++; }
@@ -31,14 +45,14 @@ export class World {
 
   // ------------------------------------------------------------------ players
   addPlayer(pid, name) {
-    const [sx, sy] = this._spawnPoint();
-    const p = { id: pid, name: (name || 'Player').slice(0, 16), color: PLAYER_COLORS[this.players.size % PLAYER_COLORS.length],
-      x: sx, y: sy, a: 0, hp: 100, car: -1, kills: 0, money: 0, wanted: 0, lastCrime: -999, seen: 0, anim: 0, dead: false };
+    const [sx, sy] = this._spawnPoint(this.players.size > 0 ? 220 : 30);
+    const p = { id: pid, name: (name || 'Player').slice(0, 16), color: this._freeColor(),
+      x: sx, y: sy, a: 0, hp: 100, car: -1, kills: 0, money: 1000, wanted: 0, lastCrime: -999, seen: 0, anim: 0, dead: false, w: W.pistol };
     this.players.set(pid, p);
     // populate the neighbourhood right away so the city feels alive
     for (let i = 0; i < 30; i++) this._spawnPed(sx, sy, 10);
     for (let i = 0; i < 14; i++) this._spawnTraffic(sx, sy, false, null, 25);
-    this.send(pid, { type: 'welcome', id: pid, x: sx, y: sy, color: p.color });
+    this.send(pid, { type: 'welcome', id: pid, x: sx, y: sy, color: p.color, fragLimit: this.fragLimit });
     this._roster();
     return p;
   }
@@ -48,17 +62,68 @@ export class World {
     this.players.delete(pid);
     this._roster();
   }
+  _freeColor() {
+    const used = new Set([...this.players.values()].map(p => p.color));
+    return PLAYER_COLORS.find(c => !used.has(c)) || PLAYER_COLORS[this.players.size % PLAYER_COLORS.length];
+  }
+  addBot() {
+    const id = this.nextBot++;
+    const [x, y] = this._spawnPoint(260);
+    const name = BOT_NAMES[(id - 9001) % BOT_NAMES.length] + ' [BOT]';
+    const p = { id, name, color: this._freeColor(), x, y, a: 0, hp: 100, armor: 0, car: -1, kills: 0, money: 0, wanted: 0, lastCrime: -999,
+      anim: 0, dead: false, deadT: 0, bot: true, ammo: startAmmo(), w: W.pistol,
+      ai: { t: null, think: 0, fire: 1, pk: null, wander: null, strafe: 1, strafeT: 0, stuck: 0, los: false, lx: x, ly: y } };
+    this.players.set(id, p);
+    this._roster();
+    return p;
+  }
   _roster() {
-    const players = [...this.players.values()].map(p => [p.id, p.name, p.color]);
+    const players = [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0]);
     for (const p of this.players.values()) this.send(p.id, { type: 'roster', players });
   }
-  _spawnPoint() {
-    const [x, y] = this.map.spawn;
-    for (let k = 0; k < 50; k++) {
-      const px = x + (this.R() - 0.5) * 30, py = y + (this.R() - 0.5) * 30;
-      if (!this.map.solid(px, py) && !this.map.water(px, py)) return [px, py];
+  // Random walkable point near centrum, away from other living players when possible.
+  _spawnPoint(rad = 260) {
+    const [x, y] = this.map.spawn, g = this.map.pedGraph;
+    let best = null, bs = -1;
+    for (let k = 0; k < 24; k++) {
+      const a = this.R() * Math.PI * 2, d = Math.sqrt(this.R()) * rad;
+      const u = g.nearest(x + Math.cos(a) * d, y + Math.sin(a) * d, 60);
+      if (u < 0) continue;
+      const px = g.x(u) + (this.R() - 0.5) * 2, py = g.y(u) + (this.R() - 0.5) * 2;
+      if (this.map.solid(px, py) || this.map.water(px, py)) continue;
+      let near = 999;
+      for (const o of this.players.values()) if (!o.dead) near = Math.min(near, Math.hypot(o.x - px, o.y - py));
+      const sc = Math.min(near, 60);
+      if (sc > bs) { bs = sc; best = [px, py]; }
+      if (sc >= 60 && k > 4) break;
     }
-    return [x, y];
+    return best || [x, y];
+  }
+
+  _spawnPickups() {
+    const g = this.map.pedGraph, n = g.adj.length, [sx, sy] = this.map.spawn;
+    const kinds = [[W.pistol, 3], [W.mg, 3], [W.shotgun, 2.5], [W.electro, 1.4], [W.flame, 1.4], [W.rocket, 1.2], [W.grenade, 2], [W.molotov, 2], [PICK_HEALTH, 2.6], [PICK_ARMOR, 2]];
+    const tot = kinds.reduce((s, k) => s + k[1], 0);
+    const pts = [];
+    for (let tries = 0; pts.length < 180 && tries < 8000; tries++) {
+      const u = Math.floor(this.R() * n);
+      const x = g.x(u), y = g.y(u), d = Math.hypot(x - sx, y - sy);
+      if (this.R() > Math.exp(-d / 650)) continue;
+      if (this.map.solid(x, y) || this.map.water(x, y)) continue;
+      if (pts.some(p => Math.abs(p[0] - x) < 22 && Math.abs(p[1] - y) < 22)) continue;
+      pts.push([x, y]);
+      let r = this.R() * tot, k = kinds[0][0];
+      for (const [kk, w] of kinds) { r -= w; if (r <= 0) { k = kk; break; } }
+      const id = this.id();
+      this.pickups.set(id, { id, k, x: r2(x), y: r2(y), t: 0 });
+    }
+  }
+  _take(p, id, dist = 3.5) {
+    const pk = this.pickups.get(id);
+    if (!pk || pk.t > 0 || p.dead || Math.hypot(pk.x - p.x, pk.y - p.y) > dist) return -1;
+    pk.t = 30;
+    this.event({ k: 'pick', x: pk.x, y: pk.y, id: pk.id, by: p.id, p: pk.k });
+    return pk.k;
   }
 
   handle(pid, msg) {
@@ -66,12 +131,13 @@ export class World {
     switch (msg.type) {
       case 'st': {
         p.x = +msg.x || 0; p.y = +msg.y || 0; p.a = +msg.a || 0; p.hp = clamp(+msg.hp, 0, 100); p.anim = msg.an | 0;
-        p.dead = !!msg.dead;
+        p.dead = !!msg.dead; p.w = msg.w | 0;
         if (msg.car && p.car >= 0) {
           const c = this.cars.get(p.car);
           if (c && c.drv === pid) {
             Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av,
-              hp: clamp(+msg.car.hp, 0, 999), siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false });
+              hp: clamp(+msg.car.hp, -50, 999), siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false,
+              roll: +msg.car.rl || 0, up: !!msg.car.up, ca: clamp(msg.car.ca | 0, 0, c.ca || 0) });
             if (c.hp <= 0 && !c.burn && !c.wreck && !c.sunk) c.burn = 4;
           }
         }
@@ -97,7 +163,8 @@ export class World {
       case 'exit': {
         const c = this.cars.get(p.car);
         if (c && c.drv === pid) {
-          if (msg.car) Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av, hp: +msg.car.hp });
+          if (msg.car) Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av, hp: +msg.car.hp, up: !!msg.car.up, roll: msg.car.up ? Math.PI : 0, ca: clamp(msg.car.ca | 0, 0, c.ca || 0) });
+          if (c.up && !c.burn && !c.wreck) c.burn = 3.5;
           c.drv = null; c.siren = false; c.brake = false;
           this.event({ k: 'door', x: c.x, y: c.y });
         }
@@ -105,24 +172,93 @@ export class World {
         break;
       }
       case 'shoot': {
-        this.event({ k: 'shot', x: r2(msg.x), y: r2(msg.y), a: r2(msg.a), d: r2(msg.d || 30), by: pid });
-        this._panic(msg.x, msg.y, 30);
-        const h = msg.hit;
-        if (h) this._applyHit(p, h, msg.dmg || 34);
+        const wi = clamp(msg.w | 0, 0, WEAPONS.length - 1), w = WEAPONS[wi];
+        const shots = (Array.isArray(msg.shots) ? msg.shots : [[msg.a, msg.d || 30]]).slice(0, 8).map(s => [r2(+s[0] || 0), r2(clamp(+s[1] || 0, 0, 60))]);
+        const ev = { k: 'shot', x: r2(msg.x), y: r2(msg.y), w: wi, s: shots, by: pid };
+        if (msg.tx !== undefined) { ev.tx = r2(msg.tx); ev.ty = r2(msg.ty); }
+        this.event(ev);
+        if (w.kind !== 'melee') this._panic(msg.x, msg.y, 30);
+        const hits = (Array.isArray(msg.hits) ? msg.hits : msg.hit ? [msg.hit] : []).slice(0, 10);
+        const dmg = w.kind === 'flame' ? 14 : w.dmg;
+        for (const h of hits) if (h && typeof h === 'object') this._applyHit(p, h, dmg, w.kind);
         // shooting near police is a crime
-        for (const c of this.cars.values()) if (c.t === CAR.police && c.drv === 'ai' && Math.hypot(c.x - p.x, c.y - p.y) < 60) { this._crime(p, 1); break; }
+        if (w.kind !== 'melee' || hits.length) for (const c of this.cars.values()) if (c.t === CAR.police && c.drv === 'ai' && Math.hypot(c.x - p.x, c.y - p.y) < 60) { this._crime(p, 1); break; }
+        break;
+      }
+      case 'pickup': {
+        const k = this._take(p, msg.id);
+        if (k >= 0) this.send(pid, { type: 'got', k, n: k < PICK_HEALTH ? WEAPONS[k].pickup : 0 });
+        break;
+      }
+      case 'proj': {
+        if (!PROJ_KINDS.includes(msg.p)) break;
+        this.event({ k: 'proj', p: msg.p, x: r2(msg.x), y: r2(msg.y), a: r2(msg.a), by: pid });
+        this._panic(msg.x, msg.y, 25);
+        break;
+      }
+      case 'boom': {
+        if (!PROJ_KINDS.includes(msg.p) || Math.hypot(msg.x - p.x, msg.y - p.y) > 120) break;
+        this._boom(+msg.x, +msg.y, msg.p, pid);
+        break;
+      }
+      case 'knock': {
+        const pr = this.map.props.list[msg.id | 0];
+        if (!pr || this.knocked.has(msg.id | 0) || Math.hypot(pr[1] - p.x, pr[2] - p.y) > 12) break;
+        this._knock(msg.id | 0, clamp(+msg.vx || 0, -40, 40), clamp(+msg.vy || 0, -40, 40));
+        break;
+      }
+      case 'shop': {
+        const sh = this.map.shops[msg.id | 0], c = this.cars.get(p.car);
+        if (!sh || !c || c.drv !== pid || Math.hypot(c.x - sh.x, c.y - sh.y) > sh.r + 4) break;
+        if (p.money < sh.price) { this.send(pid, { type: 'msg', text: `${sh.name}: you need $${sh.price}` }); break; }
+        if (CW[sh.sells] && c.cw === CW[sh.sells] && c.ca >= CAR_WEAPONS[c.cw].ammo) break;
+        p.money -= sh.price;
+        if (CW[sh.sells]) { c.cw = CW[sh.sells]; c.ca = CAR_WEAPONS[c.cw].ammo; }
+        else if (sh.sells === 'respray') {
+          let col; do col = Math.floor(this.R() * CAR_COLORS.length); while (col === c.col && CAR_COLORS.length > 1);
+          c.col = col; p.wanted = 0;
+          for (const o of this.cars.values()) if (o.ai && o.ai.chase === pid) { o.ai.chase = null; o.siren = false; }
+          for (const e of this.peds.values()) if (e.chase === pid) { e.st = 0; e.u = -1; e.chase = null; }
+        } else if (sh.sells === 'repair') { c.hp = CAR_TYPES[c.t].hp; c.burn = 0; }
+        this.send(pid, { type: 'bought', id: sh.id, cw: c.cw || 0, ca: c.ca || 0, col: c.col, hp: c.hp });
+        this.event({ k: 'shop', x: r2(sh.x), y: r2(sh.y) });
+        break;
+      }
+      case 'oil': {
+        const c = this.cars.get(p.car);
+        if (!c || c.drv !== pid || c.cw !== CW.oil || Math.hypot(msg.x - c.x, msg.y - c.y) > 6) break;
+        this.oils.push({ x: r2(+msg.x), y: r2(+msg.y), t: 45 }); if (this.oils.length > 80) this.oils.shift();
+        this.event({ k: 'oil', x: r2(+msg.x), y: r2(+msg.y) });
+        break;
+      }
+      case 'mine': {
+        const c = this.cars.get(p.car);
+        if (!c || c.drv !== pid || c.cw !== CW.mines || Math.hypot(msg.x - c.x, msg.y - c.y) > 6) break;
+        this.mines.push({ id: this.id(), x: r2(+msg.x), y: r2(+msg.y), by: pid, arm: 1.0, t: 120 }); if (this.mines.length > 60) this.mines.shift();
+        break;
+      }
+      case 'tp': { // autoplay sightseeing jump
+        if (this.time - (p.tpT || -9) < 2) break;
+        p.tpT = this.time;
+        if (p.car >= 0) { const c = this.cars.get(p.car); if (c && c.drv === pid) c.drv = null; p.car = -1; }
+        p.x = +msg.x || p.x; p.y = +msg.y || p.y;
+        for (let i = 0; i < 30; i++) this._spawnPed(p.x, p.y, 10);
+        for (let i = 0; i < 14; i++) this._spawnTraffic(p.x, p.y, false, null, 25);
         break;
       }
       case 'hit': this._applyHit(p, msg, msg.dmg || 100); break;
       case 'died': {
-        const killer = this.players.get(msg.by);
-        if (killer && killer !== p) { killer.kills += 1; killer.money += 500; this.send(killer.id, { type: 'msg', text: `You wasted ${p.name}!` }); }
+        if (p.dead && p.diedT > this.time - 2) break;
+        p.dead = true; p.diedT = this.time;
+        this._frag(p, msg.by);
         p.wanted = 0; p.car = -1; p.money = Math.max(0, p.money - 100);
         if (msg.carId != null) { const c = this.cars.get(msg.carId); if (c && c.drv === pid) c.drv = null; }
         break;
       }
       case 'respawn': {
         const [x, y] = this._spawnPoint(); p.x = x; p.y = y; p.hp = 100; p.dead = false;
+        for (let i = 0; i < 20; i++) this._spawnPed(x, y, 10);
+        for (let i = 0; i < 8; i++) this._spawnTraffic(x, y, false, null, 25);
         this.send(pid, { type: 'spawn', x, y });
         break;
       }
@@ -140,12 +276,12 @@ export class World {
     }
   }
 
-  _applyHit(p, h, dmg) {
+  _applyHit(p, h, dmg, kind = 'bullet') {
     if (h.k === 'ped') {
       const e = this.peds.get(h.id);
       if (e && e.st !== 2) {
         e.hp -= dmg;
-        if (e.hp <= 0) { this._killPed(e, h.how === 'car' ? 'splat' : 'shot'); p.money += 10; p.kills += 0; this._crime(p, e.cop ? 2 : 0.6); }
+        if (e.hp <= 0) { this._killPed(e, h.how === 'car' ? 'splat' : kind === 'flame' || kind === 'electro' ? 'burn' : 'shot'); p.money += 10; p.kills += 0; this._crime(p, e.cop ? 2 : 0.6); }
         else if (!e.cop) { e.st = 1; e.fleeT = 6; e.fx = p.x; e.fy = p.y; }
         else { e.st = 3; e.chase = p.id; this._crime(p, 1); }
       }
@@ -159,8 +295,93 @@ export class World {
       if (c.t === CAR.police) this._crime(p, 1);
     } else if (h.k === 'player') {
       const o = this.players.get(h.id);
-      if (o && o !== p) this.send(o.id, { type: 'dmg', amount: dmg, by: p.id });
+      if (o && o !== p && !o.dead) this._hurt(o, dmg, p.id);
     }
+  }
+
+  // Damage any player: bots are simulated here, humans own their health on the client.
+  _hurt(o, dmg, by, toCar = false) {
+    if (!o.bot) { const inCar = toCar && o.car >= 0; this.send(o.id, { type: 'dmg', amount: inCar ? dmg * 0.45 : dmg, by, car: inCar }); return; }
+    if (o.dead || this.roundEnd) return;
+    const ab = Math.min(o.armor, dmg * 0.6); o.armor -= ab; dmg -= ab;
+    o.hp -= dmg;
+    const att = this.players.get(by);
+    if (att && att !== o && !att.dead) o.ai.t = att.id;
+    if (o.hp <= 0) {
+      o.hp = 0; o.dead = true; o.deadT = 3.5;
+      this.event({ k: 'wasted', x: r2(o.x), y: r2(o.y), id: o.id });
+      this._frag(o, by);
+    }
+  }
+
+  _knock(id, vx, vy) {
+    const pr = this.map.props.list[id];
+    const k = { x: pr[1], y: pr[2], a: pr[3], vx, vy, va: (this.R() - 0.5) * 12, t: 0 };
+    this.knocked.set(id, k);
+    this.event({ k: 'knock', id, x: r2(pr[1]), y: r2(pr[2]), vx: r2(vx), vy: r2(vy), va: r2(k.va) });
+  }
+
+  // Roll a car over: lands upright after a full roll, or on its roof (then it burns and blows up).
+  _flipCar(c, strength = 0.5) {
+    if (c.rollV || c.wreck || c.sunk || typeof c.drv === 'number') return;
+    c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || this.R() < 0.55) ? Math.PI : Math.PI * 2; c.roll = c.roll || 0;
+    c.parked = false;
+  }
+
+  // Deathmatch scoring. Killing yourself costs a frag, like GTA 2.
+  _frag(victim, byId) {
+    if (this.roundEnd) return;
+    const k = this.players.get(byId);
+    if (k && k !== victim) { k.kills += 1; k.money += 500; this.send(k.id, { type: 'msg', text: `You wasted ${victim.name}!` }); }
+    else if (k === victim) victim.kills -= 1;
+    this.event({ k: 'frag', by: k ? k.id : 0, id: victim.id });
+    if (k && k !== victim && k.kills >= this.fragLimit) {
+      this.roundEnd = this.time + 8;
+      for (const p of this.players.values()) this.send(p.id, { type: 'win', id: k.id, name: k.name });
+    }
+  }
+
+  _newRound() {
+    this.roundEnd = 0;
+    for (const p of this.players.values()) {
+      p.kills = 0; p.wanted = 0;
+      if (p.car >= 0) { const c = this.cars.get(p.car); if (c && c.drv === p.id) c.drv = null; p.car = -1; }
+      const [x, y] = this._spawnPoint();
+      p.x = x; p.y = y; p.hp = 100; p.dead = false;
+      if (p.bot) { p.armor = 0; p.ammo = startAmmo(); p.w = W.pistol; p.ai.t = null; p.ai.pk = null; }
+      else this.send(p.id, { type: 'spawn', x, y, round: true });
+    }
+    for (const pk of this.pickups.values()) pk.t = 0;
+    this.event({ k: 'round' });
+  }
+
+  // Explosion from a rocket / grenade / molotov.
+  _boom(x, y, kind, by) {
+    const w = WEAPONS[W[kind]], R = w.radius;
+    const owner = this.players.get(by);
+    this.event({ k: 'explode', x: r2(x), y: r2(y), r: R, dm: w.dmg, by, p: kind });
+    for (const e of this.peds.values()) if (e.st !== 2 && Math.hypot(e.x - x, e.y - y) < R) {
+      this._killPed(e, 'burn');
+      if (owner && !owner.bot) { owner.money += 10; this._crime(owner, e.cop ? 2 : 0.6); }
+    }
+    for (const o of this.cars.values()) {
+      if (o.wreck || typeof o.drv === 'number') continue;
+      const d = Math.hypot(o.x - x, o.y - y);
+      if (d < R + 1.5) {
+        const f = 1 - d / (R + 1.5);
+        o.hp -= w.dmg * 1.2 * f; o.parked = false;
+        const k = 8 * f / (d || 1); o.vx += (o.x - x) * k; o.vy += (o.y - y) * k; o.av += (this.R() - 0.5) * 4;
+        if (o.hp <= 0 && !o.burn) o.burn = 0.4 + this.R() * 0.8;
+        if (f > 0.3) this._flipCar(o, f);
+      }
+    }
+    this._blastProps(x, y, R + 2);
+    for (const b of this.players.values()) if (b.bot && !b.dead) {
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < R) this._hurt(b, w.dmg * (1 - d / R * 0.6), by);
+    }
+    if (kind === 'molotov') this.fires.push({ x, y, t: 5, by });
+    this._panic(x, y, 40);
   }
 
   _crime(p, amount) {
@@ -332,10 +553,51 @@ export class World {
     this.time += dt; this.tickN++;
     this.clock = (this.clock + dt * 24 / DAY_LENGTH) % 24;
     this._weather(dt);
-    const players = [...this.players.values()];
+    const all = [...this.players.values()];
+    const players = all.filter(p => !p.bot);
     this.map.snow = this.snow;
 
     if (this.tickN % 15 === 0) this._population(players);
+    if (this.roundEnd && this.time >= this.roundEnd) this._newRound();
+    for (const pk of this.pickups.values()) if (pk.t > 0) pk.t -= dt;
+    // server-side projectiles (bots)
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const q = this.projs[i];
+      let det = stepProjectile(q, this.map, dt);
+      if (!det && q.k === 'rocket') {
+        for (const o of all) if (o.id !== q.owner && !o.dead && Math.hypot(o.x - q.x, o.y - q.y) < 1.3) { det = true; break; }
+        if (!det) for (const c of this._carsNearPt(q.x, q.y)) if (!c.sunk && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
+      }
+      if (det) { this.projs.splice(i, 1); this._boom(q.x, q.y, q.k, q.owner); }
+    }
+    // knocked props slide, spin and settle; respawn when nobody is looking
+    for (const [id, k] of this.knocked) {
+      k.t += dt;
+      if (k.vx || k.vy) {
+        const nx = k.x + k.vx * dt, ny = k.y + k.vy * dt;
+        if (this.map.solid(nx, ny)) { k.vx *= -0.4; k.vy *= -0.4; } else { k.x = nx; k.y = ny; }
+        k.a += k.va * dt; const f = Math.max(0, 1 - 3 * dt); k.vx *= f; k.vy *= f; k.va *= f;
+        if (Math.abs(k.vx) + Math.abs(k.vy) < 0.1) { k.vx = k.vy = 0; }
+      }
+      if (k.t > 150 && this.tickN % 30 === 0 && !players.some(p => Math.hypot(p.x - k.x, p.y - k.y) < 80)) { this.knocked.delete(id); }
+    }
+    // mines
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const mi = this.mines[i]; mi.arm -= dt; mi.t -= dt;
+      if (mi.t <= 0) { this.mines.splice(i, 1); continue; }
+      if (mi.arm > 0) continue;
+      let hit = false;
+      for (const c of this._carsNearPt(mi.x, mi.y)) if (!c.wreck && !c.sunk && Math.abs(c.x - mi.x) < 3 && Math.abs(c.y - mi.y) < 3 && circleVsCar(mi.x, mi.y, 0.5, c)) { hit = true; break; }
+      if (!hit) for (const o of all) if (!o.dead && o.car < 0 && Math.hypot(o.x - mi.x, o.y - mi.y) < 0.9) { hit = true; break; }
+      if (hit) { this.mines.splice(i, 1); this._boom(mi.x, mi.y, 'grenade', mi.by); }
+    }
+    for (let i = this.oils.length - 1; i >= 0; i--) if ((this.oils[i].t -= dt) <= 0) this.oils.splice(i, 1);
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i]; f.t -= dt;
+      if (f.t <= 0) { this.fires.splice(i, 1); continue; }
+      for (const e of this.peds.values()) if (e.st !== 2 && Math.hypot(e.x - f.x, e.y - f.y) < 2.6) this._killPed(e, 'burn');
+      for (const b of all) if (b.bot && !b.dead && Math.hypot(b.x - f.x, b.y - f.y) < 2.6) this._hurt(b, 30 * dt, f.by);
+    }
 
     // cars
     const carList = [...this.cars.values()];
@@ -351,11 +613,33 @@ export class World {
       if (c.sunk) { c.sunkT = (c.sunkT || 6) - dt; if (c.sunkT <= 0) this.cars.delete(c.id); continue; }
       if (c.parked && c.drv === null) continue;
       let inp = NO_INPUT;
-      if (c.drv === 'ai' && c.hp > 0) inp = this._drive(c, dt, carList, players);
+      if (c.drv === 'ai' && c.hp > 0) inp = this._drive(c, dt, carList, all);
       const moving = Math.abs(c.vx) + Math.abs(c.vy) + Math.abs(c.av) > 0.05;
       if (!moving && inp === NO_INPUT) continue;
+      if (c.rollV) {
+        c.roll += c.rollV * dt; c.vx *= 1 - 1.2 * dt; c.vy *= 1 - 1.2 * dt;
+        if (c.roll >= c.rollTo) {
+          c.rollV = 0; c.hp -= 30;
+          if (c.rollTo === Math.PI) { c.roll = Math.PI; c.up = true; if (c.drv === 'ai') c.drv = null; c.ai = null; if (!c.burn && !c.wreck) c.burn = 4 + this.R() * 2; }
+          else c.roll = 0;
+          this.event({ k: 'crash', x: r2(c.x), y: r2(c.y), s: 14 });
+        }
+      }
+      if (c.up) inp = NO_INPUT;
       const res = stepCar(c, inp, this.map, dt);
-      if (res.impact > 6) { c.hp -= (res.impact - 6) * 3; if (c.hp <= 0 && !c.burn && !c.wreck) c.burn = 3; }
+      // street furniture
+      const csp = Math.hypot(c.vx, c.vy);
+      if (csp > 3) for (const i of this.map.props.near(c.x, c.y)) {
+        if (this.knocked.has(i)) continue;
+        const pr = this.map.props.list[i], info = PROP_INFO[pr[0]];
+        if (Math.abs(pr[1] - c.x) > 5 || Math.abs(pr[2] - c.y) > 5 || !circleVsCar(pr[1], pr[2], info.r, c)) continue;
+        this._knock(i, c.vx * 1.3 + (this.R() - 0.5) * 4, c.vy * 1.3 + (this.R() - 0.5) * 4);
+        c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * csp / 15;
+        if (c.ai) c.ai.panic = 3;
+      }
+      // oil slicks make AI cars spin out
+      for (const o of this.oils) if (Math.abs(o.x - c.x) < 2.6 && Math.abs(o.y - c.y) < 2.6 && csp > 4) { c.av += (this.R() - 0.5) * 30 * dt; c.vx *= 1 - 0.3 * dt; if (c.ai) c.ai.panic = 2; }
+      if (res.impact > 6) { c.hp -= (res.impact - 6) * 3; if (c.hp <= 0 && !c.burn && !c.wreck) c.burn = 2.5; }
       c.brake = inp.th < 0 || (inp.th === 0 && c.drv === 'ai');
       if (c.drv === null && !moving) c.parked = true;
     }
@@ -372,14 +656,17 @@ export class World {
         if (imp > 0 && bMovable) b.parked = false;
         if (imp > 8) {
           a.hp -= (imp - 8) * 2; if (bMovable) b.hp -= (imp - 8) * 2;
-          if (a.hp <= 0 && !a.burn && !a.wreck) a.burn = 3;
-          if (bMovable && b.hp <= 0 && !b.burn && !b.wreck) b.burn = 3;
+          if (a.hp <= 0 && !a.burn && !a.wreck) a.burn = 2.5;
+          if (bMovable && b.hp <= 0 && !b.burn && !b.wreck) b.burn = 2.5;
+          if (imp > 17 && this.R() < 0.35) this._flipCar(this.R() < 0.5 || !bMovable ? a : b, imp / 30);
           this.event({ k: 'crash', x: r2(a.x), y: r2(a.y), s: r2(imp) });
         }
       }
     }
     // peds
     for (const e of this.peds.values()) this._ped(e, dt, carList, players);
+    // bots (only while humans are around to watch)
+    if (players.length) for (const b of all) if (b.bot) this._bot(b, dt, all);
 
     // wanted decay + busted
     for (const p of players) {
@@ -439,6 +726,7 @@ export class World {
     if (this.cars.size > 700) for (const c of this.cars.values()) if (c.drv === null && !near(c.x, c.y, 300)) { this.cars.delete(c.id); if (this.cars.size < 650) break; }
   }
 
+  _carsNearPt(x, y) { return this._cg ? this._carsNear(x, y) : []; }
   _carsNear(x, y) {
     const out = [], gx = (x / 24) | 0, gy = (y / 24) | 0;
     for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) { const a = this._cg.get((gx + ox) * 4096 + gy + oy); if (a) for (const c of a) out.push(c); }
@@ -713,6 +1001,14 @@ export class World {
     if (!moveWalker(e, dx / d * step, dy / d * step, this.map)) { e.stuckT = (e.stuckT || 0) + dt; if (e.stuckT > 2) { e.x = tx; e.y = ty; e.stuckT = 0; } }
   }
 
+  _blastProps(x, y, R) {
+    for (const i of this.map.props.near(x, y)) {
+      const pr = this.map.props.list[i]; if (this.knocked.has(i)) continue;
+      const dx = pr[1] - x, dy = pr[2] - y, d = Math.hypot(dx, dy);
+      if (d < R) { const f = (1 - d / R) * 22 / (d || 1); this._knock(i, dx * f, dy * f); }
+    }
+  }
+
   _explode(c) {
     c.wreck = true; c.wreckT = 60; c.burn = 0; c.hp = 0; c.siren = false;
     if (c.drv === 'ai') c.drv = null;
@@ -726,34 +1022,228 @@ export class World {
         o.hp -= 70 * (1 - d / R); o.parked = false;
         const k = 9 * (1 - d / R) / (d || 1); o.vx += (o.x - c.x) * k; o.vy += (o.y - c.y) * k; o.av += (this.R() - 0.5) * 4;
         if (o.hp <= 0 && !o.burn && !o.wreck) o.burn = 0.6 + this.R();
+        if (d < R * 0.6) this._flipCar(o, 1 - d / R);
       }
     }
+    this._blastProps(c.x, c.y, R + 1);
     this._panic(c.x, c.y, 40);
   }
 
+
+  // ------------------------------------------------------------------ bots
+  _botWeapon(b, d) {
+    const has = i => b.ammo[i] > 0;
+    const pref = d < 7 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol]
+      : d < 14 ? [W.electro, W.shotgun, W.mg, W.rocket, W.molotov, W.pistol]
+      : d < 30 ? [W.rocket, W.mg, W.grenade, W.molotov, W.pistol]
+      : [W.rocket, W.mg, W.pistol];
+    for (const i of pref) if (has(i)) return i;
+    return d < 2 ? W.fists : has(W.pistol) ? W.pistol : W.fists;
+  }
+
+  _bot(b, dt, all) {
+    const ai = b.ai, m = this.map;
+    if (b.dead) {
+      b.deadT -= dt;
+      if (b.deadT <= 0 && !this.roundEnd) {
+        const [x, y] = this._spawnPoint(); Object.assign(b, { x, y, hp: 100, armor: 0, dead: false, ammo: startAmmo(), w: W.pistol });
+        ai.t = null; ai.pk = null; ai.wander = null;
+      }
+      return;
+    }
+    // run over by AI traffic
+    for (const c of this._carsNear(b.x, b.y)) {
+      if (typeof c.drv === 'number' && !this.players.get(c.drv)?.bot) continue;
+      const sp = Math.hypot(c.vx, c.vy);
+      const h = circleVsCar(b.x, b.y, 0.35, c);
+      if (h) { if (sp > 5) this._hurt(b, (sp - 3) * 6, 0); moveWalker(b, h[0] * Math.max(h[2], sp > 5 ? 1.5 : 0), h[1] * Math.max(h[2], sp > 5 ? 1.5 : 0), m); }
+    }
+    if (b.dead) return;
+    ai.think -= dt;
+    let t = ai.t != null ? this.players.get(ai.t) : null;
+    if (t && (t.dead || Math.hypot(t.x - b.x, t.y - b.y) > 450)) { t = null; ai.t = null; }
+    if (ai.think <= 0) {
+      ai.think = 0.4 + this.R() * 0.3;
+      let best = null, bd = 420;
+      for (const o of all) {
+        if (o === b || o.dead) continue;
+        let d = Math.hypot(o.x - b.x, o.y - b.y) * (o.bot ? 1.25 : 1) * (o.car >= 0 ? 1.3 : 1);
+        if (o.id === ai.t) d *= 0.7;
+        if (d < bd) { bd = d; best = o; }
+      }
+      t = best; ai.t = best ? best.id : null;
+      // weapons / health shopping
+      const armed = [W.mg, W.shotgun, W.electro, W.flame, W.rocket, W.grenade, W.molotov].some(i => b.ammo[i] > 0);
+      const want = !armed || b.hp < 55 || (t && Math.hypot(t.x - b.x, t.y - b.y) > 45);
+      ai.pk = null;
+      if (want) {
+        let pd = armed ? 40 : 90;
+        for (const pk of this.pickups.values()) {
+          if (pk.t > 0) continue;
+          if (pk.k === PICK_HEALTH && b.hp > 70) continue;
+          if (pk.k === PICK_ARMOR && b.armor > 50) continue;
+          const d = Math.hypot(pk.x - b.x, pk.y - b.y);
+          if (d < pd) { pd = d; ai.pk = pk.id; }
+        }
+      }
+      if (t) {
+        const d = Math.hypot(t.x - b.x, t.y - b.y);
+        ai.los = d < 50 && m.raycast(b.x, b.y, (t.x - b.x) / d, (t.y - b.y) / d, d) >= d - 0.4;
+        b.w = this._botWeapon(b, d);
+      } else ai.los = false;
+      // stuck?
+      if (Math.hypot(b.x - ai.lx, b.y - ai.ly) < 0.4 && !ai.los) ai.stuck += 1; else ai.stuck = 0;
+      ai.lx = b.x; ai.ly = b.y;
+      if (ai.stuck > 5) { ai.wander = null; ai.stuck = 0; ai.unstick = 1.2; ai.ua = this.R() * Math.PI * 2; }
+    }
+    // pick up anything we walk over
+    for (const pk of this.pickups.values()) {
+      if (pk.t > 0 || Math.abs(pk.x - b.x) > 1.6 || Math.abs(pk.y - b.y) > 1.6) continue;
+      const k = this._take(b, pk.id, 1.8);
+      if (k === PICK_HEALTH) b.hp = 100; else if (k === PICK_ARMOR) b.armor = 100;
+      else if (k > 0) b.ammo[k] = Math.min(999, b.ammo[k] + WEAPONS[k].pickup);
+    }
+    // ---- movement
+    const tw = WEAPONS[b.w];
+    const td = t ? Math.hypot(t.x - b.x, t.y - b.y) : 0;
+    let goal = null, mode = 'go';
+    let pk = ai.pk != null ? this.pickups.get(ai.pk) : null;
+    if (pk && pk.t > 0) { pk = null; ai.pk = null; }
+    const engage = t && ai.los && td < (tw.range || 30) * 0.85 && !(b.w === W.fists && pk && td > 3);
+    if (engage) mode = 'fight';
+    else if (pk) goal = pk;
+    else if (t) goal = t;
+    else {
+      if (!ai.wander || Math.hypot(ai.wander.x - b.x, ai.wander.y - b.y) < 4) {
+        const g = m.pedGraph, u = g.nearest(b.x + (this.R() - 0.5) * 200, b.y + (this.R() - 0.5) * 200, 80);
+        ai.wander = u >= 0 ? { x: g.x(u), y: g.y(u) } : { x: m.spawn[0], y: m.spawn[1] };
+      }
+      goal = ai.wander;
+    }
+    let mx = 0, my = 0, sp = 5.4;
+    if (ai.unstick > 0) { ai.unstick -= dt; mx = Math.cos(ai.ua); my = Math.sin(ai.ua); }
+    else if (mode === 'fight') {
+      ai.strafeT -= dt;
+      if (ai.strafeT <= 0) { ai.strafeT = 0.6 + this.R() * 1.2; ai.strafe = this.R() < 0.5 ? -1 : 1; }
+      const ux = (t.x - b.x) / td, uy = (t.y - b.y) / td;
+      const back = (tw.kind === 'proj' && td < 9) ? -1 : td > (tw.range || 30) * 0.5 ? 0.6 : td < 3 && tw.kind !== 'melee' ? -0.6 : tw.kind === 'melee' ? 1 : 0;
+      mx = ux * back - uy * ai.strafe * 0.8; my = uy * back + ux * ai.strafe * 0.8; sp = 4.2;
+    } else if (goal) {
+      const dx = goal.x - b.x, dy = goal.y - b.y, d = Math.hypot(dx, dy) || 1;
+      let tx = goal.x, ty = goal.y;
+      const los = d < 60 && m.raycast(b.x, b.y, dx / d, dy / d, d) >= d - 0.3;
+      let routed = los;
+      if (!los && d < 110) {
+        const f = this._flow(goal);
+        const cx = Math.floor(b.x) - f.ox, cy = Math.floor(b.y) - f.oy;
+        if (cx > 0 && cy > 0 && cx < f.S - 1 && cy < f.S - 1 && f.d[cy * f.S + cx] < 65535) {
+          let bv = f.d[cy * f.S + cx], bx = cx, by = cy;
+          for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) { const v = f.d[(cy + oy) * f.S + cx + ox]; if (v < bv) { bv = v; bx = cx + ox; by = cy + oy; } }
+          tx = f.ox + bx + 0.5; ty = f.oy + by + 0.5; routed = true;
+        }
+      }
+      if (!routed) { // long range: A* over the pedestrian network
+        const g = m.pedGraph;
+        const moved = ai.pathGoal !== goal || Math.hypot(goal.x - ai.gx, goal.y - ai.gy) > 20;
+        if (!ai.path || moved || ai.pi >= ai.path.length) {
+          ai.path = astar(g, g.nearest(b.x, b.y, 60), g.nearest(goal.x, goal.y, 80), 12000); ai.pi = 0; ai.pathGoal = goal; ai.gx = goal.x; ai.gy = goal.y;
+          if (!ai.path) { if (goal === ai.wander) ai.wander = null; }
+        }
+        if (ai.path && ai.pi < ai.path.length) {
+          // string-pull: aim at the furthest of the next few nodes that is in direct view
+          const P = ai.path;
+          for (let j = Math.min(P.length - 1, ai.pi + 4); j > ai.pi; j--) {
+            const qx = g.x(P[j]) - b.x, qy = g.y(P[j]) - b.y, ql = Math.hypot(qx, qy);
+            if (ql < 40 && m.raycast(b.x, b.y, qx / ql, qy / ql, ql) >= ql - 0.3) { ai.pi = j; break; }
+          }
+          const n = P[ai.pi];
+          tx = g.x(n); ty = g.y(n);
+          if (Math.hypot(tx - b.x, ty - b.y) < 2.5) ai.pi++;
+        }
+      }
+      const ex = tx - b.x, ey = ty - b.y, el = Math.hypot(ex, ey) || 1;
+      mx = ex / el; my = ey / el;
+    }
+    const ml = Math.hypot(mx, my);
+    if (ml > 0.01) {
+      const step = sp * dt / ml;
+      const ox = b.x, oy = b.y;
+      moveWalker(b, mx * step, my * step, m, 0.3);
+      if (m.water(b.x, b.y)) { b.x = ox; b.y = oy; ai.wander = null; }
+      b.anim = (b.anim + 1) % 1000;
+      if (mode !== 'fight') b.a = Math.atan2(my, mx);
+    } else b.anim = 0;
+    // ---- shooting
+    ai.fire -= dt;
+    if (!t || !ai.los) return;
+    b.a = Math.atan2(t.y - b.y, t.x - b.x);
+    if (ai.fire > 0 || td > (tw.range || 30) || this.roundEnd) return;
+    if (b.ammo[b.w] <= 0) { b.w = this._botWeapon(b, td); return; }
+    ai.fire = tw.rate * (1.25 + this.R() * 0.7) + (tw.kind === 'flame' ? 0.1 : 0);
+    if (tw.kind !== 'melee') b.ammo[b.w] -= tw.kind === 'flame' ? 3 : 1;
+    const err = 0.05 + td * 0.004 + (t.car >= 0 ? 0.05 : 0);
+    const aim = b.a + (this.R() - 0.5) * err * 2;
+    if (tw.kind === 'proj') {
+      const lead = tw.speed ? td / tw.speed : 0;
+      const tc = t.car >= 0 ? this.cars.get(t.car) : null;
+      const ax = t.x + (tc ? tc.vx * lead : 0), ay = t.y + (tc ? tc.vy * lead : 0);
+      const a2 = Math.atan2(ay - b.y, ax - b.x) + (this.R() - 0.5) * 0.1;
+      const q = makeProjectile(tw.proj, b.x, b.y, a2, b.id);
+      if (tw.proj !== 'rocket') { const tt = Math.max(0.5, td / tw.speed); q.vx = Math.cos(a2) * td / tt; q.vy = Math.sin(a2) * td / tt; q.vz = 10 * tt; }
+      this.projs.push(q);
+      this.event({ k: 'proj', p: tw.proj, x: r2(b.x), y: r2(b.y), a: r2(a2), by: b.id, vx: r2(q.vx), vy: r2(q.vy), vz: r2(q.vz) });
+      return;
+    }
+    const shots = [];
+    let dmg = 0;
+    if (tw.kind === 'bullet') {
+      for (let i = 0; i < tw.pellets; i++) {
+        const a = aim + (this.R() - 0.5) * tw.spread;
+        const miss = Math.abs(angDiff(a, b.a)) * td;
+        const hit = miss < 0.6;
+        const d = hit ? td : m.raycast(b.x, b.y, Math.cos(a), Math.sin(a), tw.range);
+        shots.push([r2(a), r2(d)]);
+        if (hit) dmg += tw.dmg;
+      }
+    } else { // electro / flame / melee always connect when in range
+      shots.push([r2(b.a), r2(td)]);
+      dmg = tw.kind === 'flame' ? 14 : tw.dmg;
+    }
+    const ev = { k: 'shot', x: r2(b.x), y: r2(b.y), w: b.w, s: shots, by: b.id };
+    if (tw.kind === 'electro') { ev.tx = r2(t.x); ev.ty = r2(t.y); }
+    this.event(ev);
+    if (dmg > 0) this._hurt(t, dmg * 0.7, b.id, true);
+  }
+
   // ------------------------------------------------------------------ snapshots
-  _carFull(c) { return { id: c.id, t: c.t, col: c.col, x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp }; }
+  _carFull(c) { return { id: c.id, t: c.t, col: c.col, x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, cw: c.cw || 0, ca: c.ca || 0 }; }
 
   snapshotFor(pid) {
     const p = this.players.get(pid); if (!p) return null;
     const R = NET.VIEW_RADIUS, R2 = R * R;
     const inR = (x, y) => (x - p.x) ** 2 + (y - p.y) ** 2 < R2;
-    const P = [], C = [], E = [];
-    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills]);
+    const P = [], C = [], E = [], K = [];
+    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0]);
+    for (const pk of this.pickups.values()) if (pk.t <= 0 && inR(pk.x, pk.y)) K.push([pk.id, pk.k, pk.x, pk.y]);
+    const X = [], Mi = [], O = [];
+    for (const [id, k] of this.knocked) if (inR(k.x, k.y)) X.push([id, r2(k.x), r2(k.y), r2(k.a)]);
+    for (const m of this.mines) if (inR(m.x, m.y)) Mi.push([m.id, m.x, m.y]);
+    for (const o of this.oils) if (inR(o.x, o.y)) O.push([o.x, o.y, Math.round(o.t)]);
     for (const c of this.cars.values()) {
       if (!inR(c.x, c.y)) continue;
       const drv = c.drv === null ? 0 : c.drv === 'ai' ? 1 : 2;
-      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0);
-      C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0]);
+      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0) | (c.up ? 64 : 0);
+      C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0]);
     }
     for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin]);
-    return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E };
+    return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E, K, X, Mi, O, fl: this.fragLimit, re: this.roundEnd ? r2(this.roundEnd - this.time) : 0 };
   }
 
   flushEvents() {
     if (!this.events.length) return;
     const evs = this.events; this.events = [];
     for (const p of this.players.values()) {
+      if (p.bot) continue;
       const list = evs.filter(e => e.x === undefined || e.k === 'weather' || Math.hypot(e.x - p.x, e.y - p.y) < 220);
       if (list.length) this.send(p.id, { type: 'ev', list });
     }

@@ -56,6 +56,19 @@ export class Audio {
     s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
   shot(vol = 1) { this._noiseBurst(0.18, 2200, 0.5 * vol, 'lowpass'); this._noiseBurst(0.05, 5000, 0.3 * vol, 'highpass'); }
+  _tone(type, f0, f1, dur, vol) {
+    if (!this.ctx || vol < 0.01) return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  zap(vol = 1) { this._tone('sawtooth', 1800 + Math.random() * 600, 180, 0.12, 0.08 * vol); this._noiseBurst(0.08, 6000, 0.12 * vol, 'highpass'); }
+  flame(vol = 1) { this._noiseBurst(0.22, 700, 0.22 * vol, 'bandpass', 0.7); }
+  punch(vol = 1) { this._noiseBurst(0.07, 250, 0.6 * vol); }
+  rocket(vol = 1) { this._noiseBurst(0.6, 900, 0.4 * vol, 'bandpass', 0.6); this._tone('triangle', 220, 90, 0.4, 0.08 * vol); }
+  throw(vol = 1) { this._noiseBurst(0.12, 1600, 0.12 * vol, 'bandpass', 2); }
+  pickup(vol = 1) { if (!this.ctx) return; this._tone('square', 660, 1320, 0.12, 0.05 * vol); setTimeout(() => this._tone('square', 990, 1980, 0.1, 0.04 * vol), 70); }
   explosion(vol = 1) { this._noiseBurst(1.6, 300, 0.9 * vol); this._noiseBurst(0.4, 1200, 0.4 * vol); }
   thunder() { setTimeout(() => this._noiseBurst(3, 140, 0.8), 400 + Math.random() * 1500); }
   crash(vol = 1) { this._noiseBurst(0.25, 900, 0.5 * vol, 'bandpass', 0.8); }

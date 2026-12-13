@@ -22,7 +22,7 @@ export class LocalLink {
   constructor(map, name, onMsg) {
     this.online = false;
     this.queue = [];
-    this.world = new World(map, { seed: (Math.random() * 1e9) | 0, send: (pid, m) => this.queue.push(m) });
+    this.world = new World(map, { seed: (Math.random() * 1e9) | 0, bots: 3, fragLimit: 10, send: (pid, m) => { if (pid === 1) this.queue.push(m); } });
     this.world.addPlayer(1, name);
     this.acc = 0; this.tickN = 0;
     this.onMsg = onMsg;

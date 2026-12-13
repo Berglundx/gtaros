@@ -21,9 +21,11 @@ console.log(`Map loaded: ${map.w}x${map.h} cells, ${map.buildings.length} buildi
 const sockets = new Map();
 const world = new World(map, {
   seed: Date.now() & 0xffff,
+  bots: process.env.BOTS !== undefined ? +process.env.BOTS : 3,
+  fragLimit: +process.env.FRAG_LIMIT || 10,
   send(pid, msg) { const ws = sockets.get(pid); if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); },
 });
-console.log(`Parked cars: ${world.parkedCount}`);
+console.log(`Parked cars: ${world.parkedCount} · pickups: ${world.pickups.size} · bots: ${[...world.players.values()].filter(p => p.bot).length} · first to ${world.fragLimit} frags`);
 
 // ---------------------------------------------------------------- static files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',

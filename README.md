@@ -16,9 +16,13 @@ npm start               # → http://localhost:8080/
 Open the URL, pick a name and press **PLAY ONLINE**. Friends on the same network connect to
 `http://<your-ip>:8080/`. To play over the internet, run the server on any host with Node 18+
 and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on `/ws`).
+`BOTS=3` sets how many bots join (default 3), and `FRAG_LIMIT=10` sets the score that wins a round.
 
 **WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
-flees the police and cycles the weather. Tap **STOP AUTOPLAY** or press any key to take over.
+flees the police, picks up weapons, hunts the other players, buys car guns at the workshops and
+cycles the weather. **Tap or click the screen** during autoplay to jump to a random place: usually
+a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget…), sometimes a random street.
+Tap **STOP AUTOPLAY** or press a movement key to take over.
 
 **PLAY OFFLINE** runs the entire world simulation inside the browser, so no server is needed.
 `tools/build_web.sh` produces a static `dist/` folder of that single-player version that can be
@@ -32,7 +36,8 @@ hosted anywhere.
 | Shift | run |
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
-| F / Ctrl / left click | shoot (mouse aims on foot) |
+| F / Ctrl / left click | shoot (mouse aims on foot) / fire the car's weapon |
+| 1–9, Z / X, wheel | switch weapon |
 | Q | horn |
 | G | siren (in a police car) |
 | M | city map |
@@ -41,6 +46,7 @@ hosted anywhere.
 | T | skip one hour |
 | K | sound on/off |
 | P | autoplay on/off (the AI plays for you) |
+| click / tap (in autoplay) | jump to a new place |
 | H | help overlay |
 
 ## Features
@@ -66,6 +72,36 @@ hosted anywhere.
 - **Wanted level**: crimes raise your stars. Police cars path-find to you with A*, then officers
   jump out and chase on foot (BFS flow field through the real streets). At 3+ stars they shoot.
   You get BUSTED if they catch you, and the stars fade if you lie low.
+- **Weapons**: 180 glowing crates are scattered across the city (more of them near the centre)
+  and respawn after 30 s: pistol, machine gun, shotgun, electro gun, flamethrower, rocket
+  launcher, grenades, molotovs, plus health and body armour. Your arsenal resets when you die.
+- **Deathmatch**: the first player to reach the frag limit (10 by default) wins the round, then a
+  new round starts. Arrows at the screen edge point to every other player with their distance,
+  a kill feed and a scoreboard (Tab) show the score, and bots fill up the server.
+- **Landmarks**: Domkyrkan (brick nave, copper roof and the tall green spire), Skrapan (81 m
+  glass tower with a neon crown), Stadshuset with its tower, Skatteskrapan, Västerås slott,
+  Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
+  and floodlighting at night. Building parts (towers) come from Overture.
+- **Dynamic streets**: 3,300 lamp posts, bins, benches and bollards. Hit them hard enough and
+  they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars; flattened
+  props respawn when nobody is around.
+- **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or hitting a lamp
+  post at speed. A car that lands on its roof catches fire, and any car that takes too much damage
+  burns for a few seconds and then explodes, which can set off a chain reaction.
+- **Drive-in workshops**: stop on a glowing pad to buy car upgrades:
+
+  | Workshop | Fits | Price |
+  | --- | --- | --- |
+  | Ramström Bilverkstad | twin bonnet machine guns | $600 |
+  | RW Automotive | roof rocket launcher | $1200 |
+  | MekoPartner Bilverkstad | mine dropper | $800 |
+  | Preem | oil-slick sprayer | $300 |
+  | Däckia | respray: new colour, wanted level cleared | $200 |
+  | Mecena Bilservice | full repair | $150 |
+
+  The names belong to real Västerås businesses. The pads are placed on centrum streets inside
+  the mapped area and are not at the real addresses. For example, A. Ramströms Bilbärgning is
+  really at Brandthovdagatan, outside the current map.
 - **Multiplayer**: an authoritative Node server runs traffic, pedestrians, police, weather and
   the clock. Clients predict their own player and car, interpolate everything else, and only
   receive what is within 170 m.
@@ -74,17 +110,22 @@ hosted anywhere.
 
 ```
 tools/fetch_overture.py   download Overture Maps (OSM) parquet row groups for the bbox
+tools/landmarks.py        style landmarks (colours, roofs, spires, towers) and list sightseeing spots
 tools/build_map.py        rasterise to a 0.5 m material grid + JSON (buildings, roads, graphs, lamps, trees)
 tools/build_web.sh        static single-player build → dist/
 server/server.js          http + WebSocket server, 30 Hz world tick, 15 Hz snapshots
 shared/                   code that runs on both server and client
   map.js                  grid/graph queries, A*, map loader
   physics.js              arcade car physics, collisions
-  sim.js                  World: traffic AI, peds, police, weather, events, snapshots
+  sim.js                  World: traffic AI, peds, police, bots, deathmatch, props, weather, snapshots
+  weapons.js              weapon table, pickups, projectiles
+  props.js                street furniture (lamps, bins, benches, bollards)
+  shops.js                drive-in workshops and car weapons
 client/                   browser game
   render.js               chunked pixel ground, 3D buildings, lightmap, bloom, particles, weather
   sprites.js              procedural pixel-art sprites
-  main.js                 input, prediction, interpolation, HUD, minimap
+  main.js                 input, prediction, interpolation, combat, HUD, minimap
+  autopilot.js            the autoplay AI
   audio.js                WebAudio synth sounds
 data/                     generated map (map.json, map.png for browsers, map.bin.gz for the server)
 ```

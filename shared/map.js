@@ -1,5 +1,7 @@
 // Map data access shared by server and client.
 import { MAT } from './constants.js';
+import { makeProps } from './props.js';
+import { placeShops } from './shops.js';
 
 export class GameMap {
   constructor(json, grid) {
@@ -17,8 +19,11 @@ export class GameMap {
     this.pedGraph = prepGraph(json.pedGraph);
     this.spawn = json.meta.spawn;
     this.roadClasses = json.meta.roadClasses;
+    this.landmarks = (json.landmarks || []).map(([n, x, y]) => ({ n, x, y }));
     this._indexRoads();
     this._indexBuildings();
+    this.props = makeProps(this);
+    this.shops = placeShops(this);
   }
 
   mat(x, y) {
@@ -29,6 +34,11 @@ export class GameMap {
   matCell(cx, cy) {
     if (cx < 0 || cy < 0 || cx >= this.w || cy >= this.h) return MAT.BUILDING;
     return this.grid[cy * this.w + cx];
+  }
+  landmarkNear(x, y, r = 70) {
+    let best = null, bd = r;
+    for (const l of this.landmarks) { const d = Math.hypot(l.x - x, l.y - y); if (d < bd) { bd = d; best = l; } }
+    return best;
   }
   solid(x, y) { return this.mat(x, y) === MAT.BUILDING; }
   water(x, y) { return this.mat(x, y) === MAT.WATER; }

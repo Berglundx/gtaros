@@ -6,6 +6,10 @@ import { Renderer } from './render.js';
 import { Audio } from './audio.js';
 import { NetLink, LocalLink } from './net.js';
 import { Autopilot } from './autopilot.js';
+import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, PICKUP_COLORS, PICKUP_NAMES, startAmmo, makeProjectile, stepProjectile } from '../shared/weapons.js';
+import { drawGlyph } from './sprites.js';
+import { PROP, PROP_INFO } from '../shared/props.js';
+import { CAR_WEAPONS, SHOP_COLORS, SHOP_LABEL } from '../shared/shops.js';
 
 const $ = id => document.getElementById(id);
 const INTERP_DELAY = 0.12;
@@ -17,7 +21,11 @@ class Game {
     this.audio = new Audio();
     this.keys = new Set(); this.pressed = new Set();
     this.mouse = { x: 0, y: 0, t: -99, down: false };
-    this.me = { id: 0, x: map.spawn[0], y: map.spawn[1], a: 0, hp: 100, car: null, anim: 0, dead: false, deadT: 0, color: '#fff', wanted: 0, money: 0, kills: 0 };
+    this.me = { id: 0, x: map.spawn[0], y: map.spawn[1], a: 0, hp: 100, car: null, anim: 0, dead: false, deadT: 0, color: '#fff', wanted: 0, money: 0, kills: 0,
+      ammo: startAmmo(), w: W.pistol, armor: 0 };
+    this.pickups = []; this.projs = []; this.fireZones = []; this.pendingPick = new Map();
+    this.fragLimit = 10; this.flameHitT = 0; this.flameSendT = 0; this.winT = 0;
+    this.knocked = new Map(); this.mines = []; this.oils = []; this.shopNear = null; this.shopT = 0; this.shopDone = -1; this.cwT = 0;
     this.snaps = []; this.offset = null;
     this.roster = new Map();
     this.cam = { x: this.me.x, y: this.me.y, z: 1 };
@@ -53,12 +61,31 @@ class Game {
   onMsg(m) {
     const me = this.me;
     switch (m.type) {
-      case 'welcome': me.id = m.id; me.x = m.x; me.y = m.y; me.color = m.color; this.cam.x = m.x; this.cam.y = m.y; break;
-      case 'roster': this.roster = new Map(m.players.map(([id, name, color]) => [id, { name, color }])); this._scoreboard(); break;
+      case 'welcome': me.id = m.id; me.x = m.x; me.y = m.y; me.color = m.color; this.cam.x = m.x; this.cam.y = m.y; this.fragLimit = m.fragLimit || 10; break;
+      case 'roster': this.roster = new Map(m.players.map(([id, name, color, bot]) => [id, { name, color, bot: !!bot }])); this._scoreboard(); break;
+      case 'got': this._got(m.k, m.n); break;
+      case 'bought': {
+        const c = me.car; if (!c) break;
+        c.cw = m.cw; c.ca = m.ca; c.col = m.col; c.hp = m.hp; c.burnT = 0;
+        const sh = this.map.shops[m.id]; this.shopDone = m.id;
+        this.bigText(sh.sells === 'respray' ? 'RESPRAYED' : sh.sells === 'repair' ? 'REPAIRED' : 'FITTED!', SHOP_COLORS[sh.sells]);
+        this.toast(`${sh.name}: ${SHOP_LABEL[sh.sells]} −$${sh.price}`, 3);
+        this.audio.pickup(1); this.renderer.sparks(c.x, c.y, 20, SHOP_COLORS[sh.sells]);
+        break;
+      }
+      case 'win': {
+        this.winT = 8;
+        const mine = m.id === me.id;
+        this.bigText(mine ? 'YOU WIN!' : `${m.name.replace(' [BOT]', '')} WINS`, mine ? '#ffe14a' : '#ff4fd8');
+        this.toast(`${m.name} reached ${this.fragLimit} frags. New round in 8 s`, 6);
+        this.audio.explosion(0.4);
+        break;
+      }
       case 'snap': this._onSnap(m); break;
       case 'entered': {
         this.pendingEnter = false;
-        const c = m.car; me.car = { ...c, siren: false, burnT: 0, sunk: false, water: 0 };
+        const c = m.car; me.car = { ...c, siren: false, burnT: 0, sunk: false, water: 0, roll: 0, rollV: 0, up: false };
+        if (c.cw) setTimeout(() => this.toast(`This car has ${CAR_WEAPONS[c.cw].name}! [F] fire`, 2.5), 300);
         me.x = c.x; me.y = c.y;
         const T = CAR_TYPES[c.t];
         if (c.t === CAR.police) this.toast('Police car! [G] siren', 2);
@@ -72,7 +99,11 @@ class Game {
         if (me.car) this._leaveCar(false);
         me.dead = true; me.deadT = 3.5; this.bigText('BUSTED', '#4a8bff'); break;
       }
-      case 'spawn': Object.assign(me, { x: m.x, y: m.y, hp: 100, dead: false, car: null }); this.cam.x = m.x; this.cam.y = m.y; break;
+      case 'spawn':
+        if (me.car) this._leaveCar(false);
+        Object.assign(me, { x: m.x, y: m.y, hp: 100, dead: false, car: null });
+        if (m.round) { me.ammo = startAmmo(); me.w = W.pistol; me.armor = 0; this.toast('NEW ROUND: FIGHT!', 3); }
+        this.cam.x = m.x; this.cam.y = m.y; break;
       case 'msg': this.toast(m.text, 3); break;
       case 'ev': for (const e of m.list) this._event(e); break;
     }
@@ -88,6 +119,11 @@ class Game {
     this.map.snow = s.snow;
     const mine = s.pl.get(this.me.id);
     if (mine) { this.me.wanted = mine[6]; this.me.money = mine[9]; this.me.kills = mine[10]; }
+    this.pickups = (s.K || []).filter(k => !(this.pendingPick.get(k[0]) > this.time));
+    if (s.fl) this.fragLimit = s.fl;
+    for (const [id, x, y, a] of s.X || []) { const k = this.knocked.get(id); if (!k) this.knocked.set(id, { x, y, a, vx: 0, vy: 0, va: 0, seen: this.time }); else { if (!k.vx && !k.vy) { k.x = x; k.y = y; k.a = a; } k.seen = this.time; } }
+    for (const [id, k] of this.knocked) if (this.time - (k.seen || this.time) > 3 && Math.hypot(k.x - this.me.x, k.y - this.me.y) < 120) this.knocked.delete(id); // respawned
+    this.mines = s.Mi || []; this.oils = s.O || [];
   }
 
   _event(e) {
@@ -95,15 +131,35 @@ class Game {
     const d = e.x !== undefined ? Math.hypot(e.x - me.x, e.y - me.y) : 0;
     const vol = clamp(1 - d / 120, 0, 1);
     switch (e.k) {
-      case 'shot': if (e.by !== me.id) { R.muzzle(e.x, e.y, e.a); R.tracer(e.x, e.y, e.a, e.d); A.shot(vol); } break;
+      case 'shot': if (e.by !== me.id) this._shotFx(e, vol); break;
+      case 'proj': if (e.by !== me.id) {
+        const q = makeProjectile(e.p, e.x, e.y, e.a, e.by);
+        if (e.vx !== undefined) { q.vx = e.vx; q.vy = e.vy; q.vz = e.vz; }
+        q.remote = true; this.projs.push(q); A.shot(vol * 0.5);
+      } break;
+      case 'wasted': if (!this.killed.has('p' + e.id)) { R.blood(e.x, e.y, 16); A.splat(vol); } break;
+      case 'frag': this._feed(e.by, e.id); break;
+      case 'pick': if (e.by !== me.id && d < 40) R.sparks(e.x, e.y, 6, PICKUP_COLORS[e.p] || '#fff'); break;
+      case 'round': this.projs.length = 0; this.fireZones.length = 0; break;
+      case 'knock': {
+        const k = this.knocked.get(e.id);
+        if (!k || !(k.local > this.time)) this.knocked.set(e.id, { x: e.x, y: e.y, a: this.map.props.list[e.id][3], vx: e.vx, vy: e.vy, va: e.va, seen: this.time });
+        this._propFx(e.id, e.x, e.y, vol);
+        break;
+      }
+      case 'oil': R.addDecal({ k: 'oil', x: e.x, y: e.y, s: Math.random() * 1e4 | 0 }); break;
+      case 'shop': R.sparks(e.x, e.y, 16, '#fff'); break;
       case 'splat': case 'shot_ped': case 'burn':
         if (!this.killed.has(e.id)) { R.blood(e.x, e.y, e.k === 'splat' ? 16 : 8); A.splat(vol); } break;
       case 'explode': {
-        R.explosion(e.x, e.y); A.explosion(vol);
-        if (d < 7 && !me.dead) {
-          const k = 1 - d / 7;
-          if (me.car) { me.car.hp -= 90 * k; me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; }
-          else this._damage(110 * k, 0);
+        const r = e.r || 7, dm = e.dm || 110;
+        if (e.p === 'molotov') { for (let i = 0; i < 20; i++) R.fire(e.x + (Math.random() - 0.5) * 3, e.y + (Math.random() - 0.5) * 3); this.fireZones.push({ x: e.x, y: e.y, t: 5, by: e.by || 0 }); A.explosion(vol * 0.5); }
+        else { R.explosion(e.x, e.y); A.explosion(vol); }
+        R.shake = Math.max(R.shake, clamp(0.8 - d / 60, 0, 0.8));
+        if (d < r && !me.dead) {
+          const k = 1 - d / r;
+          if (me.car) { me.car.hp -= dm * 0.8 * k; me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
+          else this._damage(dm * (0.4 + 0.6 * k), e.by || 0);
         }
         break;
       }
@@ -113,10 +169,45 @@ class Game {
       case 'weather': this.toast({ clear: 'Clear skies', cloudy: 'Clouds rolling in', rain: 'Rain', storm: 'Thunderstorm!', snow: 'Snowfall', fog: 'Fog over Mälaren' }[e.w] || e.w, 2.5); break;
       case 'busted': if (e.id !== me.id) { const p = this.roster.get(e.id); if (p) this.toast(`${p.name} got busted`, 2); } break;
     }
-    if (e.k === 'shot' && e.d && e.by !== me.id) {
-      const hx = e.x + Math.cos(e.a) * e.d, hy = e.y + Math.sin(e.a) * e.d;
-      if (this.map.solid(hx + Math.cos(e.a) * 0.3, hy + Math.sin(e.a) * 0.3)) R.sparks(hx, hy, 3);
+  }
+
+  _shotFx(e, vol) {
+    const R = this.renderer, A = this.audio, w = WEAPONS[e.w === undefined ? W.pistol : e.w] || WEAPONS[1];
+    const shots = e.s || [[e.a, e.d || 30]];
+    if (w.kind === 'melee') return;
+    if (w.kind === 'electro') { R.bolt(e.x, e.y, e.tx ?? e.x + Math.cos(shots[0][0]) * shots[0][1], e.ty ?? e.y + Math.sin(shots[0][0]) * shots[0][1]); A.zap(vol); return; }
+    if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0]); A.flame(vol); return; }
+    R.muzzle(e.x, e.y, shots[0][0]);
+    for (const [a, d] of shots) {
+      R.tracer(e.x, e.y, a, d);
+      const hx = e.x + Math.cos(a) * d, hy = e.y + Math.sin(a) * d;
+      if (this.map.solid(hx + Math.cos(a) * 0.3, hy + Math.sin(a) * 0.3)) R.sparks(hx, hy, 2);
     }
+    A.shot(vol * (w.key === 'shotgun' ? 1.4 : w.key === 'mg' ? 0.7 : 1));
+  }
+
+  _feed(by, id) {
+    const nm = i => { const r = this.roster.get(i); return r ? `<span style="color:${r.color}">${esc(r.name.replace(' [BOT]', ''))}</span>` : '?'; };
+    const el = document.createElement('div');
+    el.innerHTML = !by ? `${nm(id)} died` : by === id ? `${nm(id)} took the easy way out (-1)` : `${nm(by)} <span style="color:#ff5a5a">✖</span> ${nm(id)}`;
+    const f = $('feed'); f.prepend(el);
+    while (f.children.length > 5) f.lastChild.remove();
+    setTimeout(() => el.classList.add('out'), 5000); setTimeout(() => el.remove(), 5700);
+    if (by === this.me.id && id !== by) { this.audio.pickup(1); }
+  }
+
+  _got(k, n) {
+    const me = this.me;
+    if (k === PICK_HEALTH) { me.hp = 100; this.toast('+ HEALTH', 1.2); }
+    else if (k === PICK_ARMOR) { me.armor = 100; this.toast('+ ARMOUR', 1.2); }
+    else {
+      const had = me.ammo[k] > 0;
+      me.ammo[k] = Math.min(999, me.ammo[k] + n);
+      if (!had || k > me.w) me.w = k;
+      this.toast(`+ ${WEAPONS[k].name}`, 1.2);
+    }
+    this.audio.pickup(1);
+    this.renderer.sparks(me.x, me.y, 10, PICKUP_COLORS[k]);
   }
 
   // ------------------------------------------------------------------ input
@@ -133,7 +224,13 @@ class Game {
     addEventListener('blur', () => this.keys.clear());
     const scr = $('screen');
     scr.addEventListener('mousemove', e => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.t = this.time; });
-    scr.addEventListener('mousedown', e => { this.audio.init(); if (e.button === 0) { this.mouse.down = true; this.mouse.t = this.time; } });
+    scr.addEventListener('mousedown', e => {
+      this.audio.init();
+      if (e.button !== 0) return;
+      if (this.auto) { this.tapJump = true; return; } // autoplay: tapping jumps to a new place
+      this.mouse.down = true; this.mouse.t = this.time;
+    });
+    scr.addEventListener('wheel', e => { this.wheel = (this.wheel || 0) + Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
     addEventListener('mouseup', () => { this.mouse.down = false; });
     scr.addEventListener('contextmenu', e => e.preventDefault());
   }
@@ -162,7 +259,7 @@ class Game {
         x: lerp(ca[3], cb[3], f) + cb[6] * ext, y: lerp(ca[4], cb[4], f) + cb[7] * ext, a: ca[5] + angDiff(ca[5], cb[5]) * f,
         vx: cb[6], vy: cb[7], hp: cb[8], drv: cb[9], owner: cb[11],
         siren: !!(flags & 1), burning: !!(flags & 2), wreck: !!(flags & 4), sunk: !!(flags & 8), brake: !!(flags & 16), smoking: !!(flags & 32),
-        lit: cb[9] > 0 && !(flags & 4), av: 0,
+        lit: cb[9] > 0 && !(flags & 4), av: 0, up: !!(flags & 64), cw: cb[12] || 0, roll: cb[13] || 0,
       });
     }
     const peds = [];
@@ -177,7 +274,7 @@ class Game {
     for (const [id, pb] of b.pl) {
       if (id === me.id) continue;
       const pa = a.pl.get(id) || pb, r = this.roster.get(id) || { name: '?', color: '#fff' };
-      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color });
+      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10] });
     }
     this.view = { cars, peds, players };
   }
@@ -194,9 +291,35 @@ class Game {
     if (this.hit('KeyP')) this.setAuto(!this.auto);
     if (this.auto) {
       const CONTROL = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyE', 'Enter', 'KeyF', 'Space'];
-      if (CONTROL.some(k => this.pressed.has(k)) || this.mouse.down) this.setAuto(false, 'You have control');
+      if (CONTROL.some(k => this.pressed.has(k))) this.setAuto(false, 'You have control');
       else { this.mouse.t = -99; this.pilot.update(dt); }
+      if (this.tapJump) { this.tapJump = false; this.jump(); }
+    } else this.tapJump = false;
+    // weapon switching
+    if (!this.auto && !me.dead) {
+      for (let i = 1; i <= 9; i++) if (this.hit('Digit' + i)) this.selectWeapon(i - 1);
+      if (this.hit('KeyX') || this.wheel > 0) this.cycleWeapon(1);
+      if (this.hit('KeyZ') || this.wheel < 0) this.cycleWeapon(-1);
     }
+    this.wheel = 0;
+    if (me.ammo[me.w] <= 0) this.cycleWeapon(-1);
+    // pickups (on foot or driving over them)
+    if (!me.dead) for (const [id, k, x, y] of this.pickups) {
+      const r = me.car ? 2.6 : 1.4;
+      if (Math.abs(x - me.x) < r && Math.abs(y - me.y) < r && !(this.pendingPick.get(id) > this.time)) {
+        if (k === PICK_HEALTH && me.hp >= 100) continue;
+        if (k === PICK_ARMOR && me.armor >= 100) continue;
+        this.pendingPick.set(id, this.time + 1.5); this.link.send({ type: 'pickup', id });
+      }
+    }
+    this._projectiles(dt, cars, peds, players);
+    for (const k of this.knocked.values()) if (k.vx || k.vy) {
+      const nx = k.x + k.vx * dt, ny = k.y + k.vy * dt;
+      if (map.solid(nx, ny)) { k.vx *= -0.4; k.vy *= -0.4; } else { k.x = nx; k.y = ny; }
+      k.a += k.va * dt; const f = Math.max(0, 1 - 3 * dt); k.vx *= f; k.vy *= f; k.va *= f;
+      if (Math.abs(k.vx) + Math.abs(k.vy) < 0.1) k.vx = k.vy = 0;
+    }
+    this.winT = Math.max(0, this.winT - dt);
     if (this.hit('KeyN')) this.link.send({ type: 'cmd', weather: 1 });
     if (this.hit('KeyT')) this.link.send({ type: 'cmd', time: 1 });
     if (this.hit('KeyK')) this.toast(A.toggle() ? 'Sound off' : 'Sound on', 1.2);
@@ -218,18 +341,20 @@ class Game {
     if (this.sendT <= 0) {
       this.sendT = 0.05;
       const c = me.car;
-      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead,
-        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk } : null });
+      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead, w: me.w,
+        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0 } : null });
     }
 
     // camera
     const tgt = me.car || me;
     const vx = me.car ? me.car.vx : 0, vy = me.car ? me.car.vy : 0;
     const sp = Math.hypot(vx, vy);
-    const cx = tgt.x + vx * 0.55, cy = tgt.y + vy * 0.55;
-    const k = Math.min(1, dt * 4);
+    let cx = tgt.x + vx * 0.55, cy = tgt.y + vy * 0.55;
+    const hold = this.camHold && this.time < this.camHold.until ? this.camHold : null;
+    if (hold) { cx = lerp(cx, hold.x, 0.75); cy = lerp(cy, hold.y, 0.75); }
+    const k = Math.min(1, dt * (hold ? 1.5 : 4));
     this.cam.x += (cx - this.cam.x) * k; this.cam.y += (cy - this.cam.y) * k;
-    const zt = me.car ? 1 - clamp((sp - 6) / 40, 0, 1) * 0.38 : 1.12;
+    const zt = hold ? hold.z : me.car ? 1 - clamp((sp - 6) / 40, 0, 1) * 0.38 : 1.12;
     this.cam.z += (zt - this.cam.z) * Math.min(1, dt * 1.5);
 
     // audio
@@ -253,7 +378,7 @@ class Game {
     const me = this.me, map = this.map, R = this.renderer;
     let mx = (this.key('KeyD', 'ArrowRight') ? 1 : 0) - (this.key('KeyA', 'ArrowLeft') ? 1 : 0);
     let my = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
-    const ap = this.auto ? this.pilot.walk(dt, cars, peds) : null;
+    const ap = this.auto ? this.pilot.walk(dt, cars, peds, players) : null;
     if (ap) { mx = ap.mx; my = ap.my; }
     const l = Math.hypot(mx, my);
     const inWater = map.water(me.x, me.y);
@@ -269,7 +394,7 @@ class Game {
     if (this.time - this.mouse.t < 2.5) {
       const [wx, wy] = R.screenToWorld(this.mouse.x, this.mouse.y);
       me.a = Math.atan2(wy - me.y, wx - me.x);
-    } else if (l) me.a = Math.atan2(my, mx);
+    } else if (l && !(ap && ap.aim)) me.a = Math.atan2(my, mx);
 
     // cars push / hit me
     for (const c of cars) {
@@ -287,7 +412,13 @@ class Game {
 
     // shooting
     this.fireT -= dt;
-    if ((this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot)) && this.fireT <= 0) { this.fireT = 0.28; this._shoot(cars, peds, players); }
+    if (ap && ap.weapon !== undefined && me.ammo[ap.weapon] > 0) me.w = ap.weapon;
+    if ((this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot)) && this.fireT <= 0 && me.ammo[me.w] > 0) {
+      const w = WEAPONS[me.w];
+      this.fireT = w.rate;
+      this._fire(w, cars, peds, players);
+      if (w.kind !== 'melee') me.ammo[me.w]--;
+    }
 
     // enter car
     if ((this.hit('KeyE', 'Enter') || (ap && ap.enter)) && !this.pendingEnter) {
@@ -303,28 +434,150 @@ class Game {
     if (this.hit('KeyQ')) { this.link.send({ type: 'horn' }); }
   }
 
-  _shoot(cars, peds, players) {
-    const me = this.me, map = this.map, R = this.renderer;
-    const a = me.a + (Math.random() - 0.5) * 0.04;
+  selectWeapon(i) { if (i >= 0 && i < WEAPONS.length && this.me.ammo[i] > 0) this.me.w = i; }
+  cycleWeapon(d) {
+    const me = this.me, n = WEAPONS.length;
+    for (let k = 1; k <= n; k++) { const i = (me.w + d * k + n * 2) % n; if (me.ammo[i] > 0) { me.w = i; return; } }
+  }
+
+  // Ray against peds / cars / players. Returns { dist, hit }.
+  _ray(sx, sy, a, range, cars, peds, players) {
     const dx = Math.cos(a), dy = Math.sin(a);
-    const sx = me.x + dx * 0.5, sy = me.y + dy * 0.5;
-    let dist = map.raycast(sx, sy, dx, dy, 45), hit = null;
+    let dist = this.map.raycast(sx, sy, dx, dy, range), hit = null;
     const test = (x, y, r) => { const fx = x - sx, fy = y - sy, t = fx * dx + fy * dy; if (t < 0 || t > dist) return -1; const px = fx - dx * t, py = fy - dy * t; return px * px + py * py < r * r ? t : -1; };
-    for (const e of peds) { if (e.st === 2 || this.killed.has(e.id)) continue; const t = test(e.x, e.y, 0.5); if (t >= 0) { dist = t; hit = { k: 'ped', id: e.id, x: e.x, y: e.y }; } }
-    for (const c of cars) { if (c.sunk) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id, x: cx, y: cy }; } } }
-    for (const p of players) { if (p.dead) continue; const t = test(p.x, p.y, 0.5); if (t >= 0 && t < dist) { dist = t; hit = { k: 'player', id: p.id }; } }
-    R.muzzle(me.x, me.y, a); R.tracer(sx, sy, a, dist); this.audio.shot(1);
-    const hx = sx + dx * dist, hy = sy + dy * dist;
-    if (!hit) R.sparks(hx, hy, 4);
-    else if (hit.k === 'car') R.sparks(hx, hy, 5, '#fff');
-    else R.blood(hx, hy, 6);
-    this.link.send({ type: 'shoot', x: sx, y: sy, a, d: dist, hit, dmg: 34 });
+    for (const e of peds) { if (e.st === 2 || this.killed.has(e.id)) continue; const t = test(e.x, e.y, 0.5); if (t >= 0) { dist = t; hit = { k: 'ped', id: e.id }; } }
+    for (const c of cars) { if (c.sunk) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id }; } } }
+    for (const p of players) { if (p.dead) continue; const t = test(p.x, p.y, p.car >= 0 ? 1.2 : 0.55); if (t >= 0 && t < dist) { dist = t; hit = p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id }; } }
+    return { dist, hit };
+  }
+
+  // Targets inside a cone with line of sight (electro-gun / flamethrower / fists).
+  _cone(a, range, cone, cars, peds, players, withCars = false) {
+    const me = this.me, out = [];
+    const add = (x, y, h) => {
+      const dx = x - me.x, dy = y - me.y, d = Math.hypot(dx, dy);
+      if (d > range || d < 0.01) return;
+      if (Math.abs(angDiff(a, Math.atan2(dy, dx))) > cone + 0.4 / Math.max(d, 1)) return;
+      if (this.map.raycast(me.x, me.y, dx / d, dy / d, d) < d - 0.6) return;
+      out.push([d, h, x, y]);
+    };
+    for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) add(e.x, e.y, { k: 'ped', id: e.id });
+    for (const p of players) if (!p.dead) add(p.x, p.y, p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id });
+    if (withCars) for (const c of cars) if (!c.sunk && !c.wreck) add(c.x, c.y, { k: 'car', id: c.id });
+    return out.sort((p, q) => p[0] - q[0]);
+  }
+
+  _fire(w, cars, peds, players) {
+    const me = this.me, R = this.renderer, A = this.audio;
+    const sx = me.x + Math.cos(me.a) * 0.5, sy = me.y + Math.sin(me.a) * 0.5;
+    const send = (shots, hits, extra = {}) => this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...extra });
+    if (w.kind === 'melee') {
+      const t = this._cone(me.a, w.range, 0.8, cars, peds, players)[0];
+      if (t) { R.blood(t[2], t[3], 3); A.punch(1); send([[me.a, t[0]]], [t[1]]); }
+      return;
+    }
+    if (w.kind === 'bullet') {
+      const shots = [], hits = [];
+      for (let i = 0; i < w.pellets; i++) {
+        const a = me.a + (Math.random() - 0.5) * w.spread;
+        const { dist, hit } = this._ray(sx, sy, a, w.range, cars, peds, players);
+        shots.push([a, dist]); if (hit) hits.push(hit);
+        R.tracer(sx, sy, a, dist);
+        const hx = sx + Math.cos(a) * dist, hy = sy + Math.sin(a) * dist;
+        if (!hit) R.sparks(hx, hy, 2); else if (hit.k === 'car') R.sparks(hx, hy, 3, '#fff'); else R.blood(hx, hy, 5);
+      }
+      R.muzzle(me.x, me.y, me.a); A.shot(w.key === 'shotgun' ? 1.4 : w.key === 'mg' ? 0.7 : 1);
+      if (w.key === 'shotgun') R.shake = Math.max(R.shake, 0.15);
+      send(shots, hits);
+      return;
+    }
+    if (w.kind === 'electro') {
+      const ts = this._cone(me.a, w.range, w.cone, cars, peds, players);
+      let tx, ty, hits = [];
+      if (ts.length) { [, , tx, ty] = ts[0]; hits = [ts[0][1]]; if (ts[1] && ts[1][0] - ts[0][0] < 4) { hits.push(ts[1][1]); R.bolt(tx, ty, ts[1][2], ts[1][3]); } R.sparks(tx, ty, 4, '#9ff0ff'); }
+      else { const a = me.a + (Math.random() - 0.5) * 0.5, d = this.map.raycast(sx, sy, Math.cos(a), Math.sin(a), 7); tx = sx + Math.cos(a) * d; ty = sy + Math.sin(a) * d; }
+      R.bolt(sx, sy, tx, ty); A.zap(1);
+      send([[me.a, Math.hypot(tx - sx, ty - sy)]], hits, { tx, ty });
+      return;
+    }
+    if (w.kind === 'flame') {
+      R.flame(sx, sy, me.a, w.range);
+      this.flameSendT -= w.rate;
+      if (this.flameSendT <= 0) {
+        this.flameSendT = 0.15;
+        const ts = this._cone(me.a, w.range, w.cone, cars, peds, players, true);
+        send([[me.a, w.range]], ts.slice(0, 4).map(t => t[1]));
+        A.flame(1);
+      }
+      return;
+    }
+    if (w.kind === 'proj') {
+      const q = makeProjectile(w.proj, me.x, me.y, me.a, me.id);
+      this.projs.push(q);
+      this.link.send({ type: 'proj', p: w.proj, x: me.x, y: me.y, a: me.a });
+      if (w.proj === 'rocket') { R.muzzle(me.x, me.y, me.a); A.rocket(1); } else A.throw(1);
+    }
+  }
+
+  _projectiles(dt, cars, peds, players) {
+    const me = this.me, R = this.renderer;
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const q = this.projs[i];
+      let det = stepProjectile(q, this.map, dt);
+      if (!det && q.k === 'rocket' && !q.remote) {
+        for (const c of cars) if (!c.sunk && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
+        if (!det) for (const p of players) if (!p.dead && Math.hypot(p.x - q.x, p.y - q.y) < 1.2) { det = true; break; }
+        if (!det) for (const e of peds) if (e.st !== 2 && Math.hypot(e.x - q.x, e.y - q.y) < 1) { det = true; break; }
+      }
+      if (det || q.life < -5) {
+        this.projs.splice(i, 1);
+        if (!q.remote) this.link.send({ type: 'boom', x: q.x, y: q.y, p: q.k });
+      }
+    }
+    for (let i = this.fireZones.length - 1; i >= 0; i--) {
+      const f = this.fireZones[i]; f.t -= dt;
+      if (f.t <= 0) { this.fireZones.splice(i, 1); continue; }
+      if (Math.random() < 0.7) R.fire(f.x + (Math.random() - 0.5) * 3.5, f.y + (Math.random() - 0.5) * 3.5);
+      if (Math.random() < 0.1) R.smoke(f.x, f.y, true);
+      if (!me.dead && !me.car && Math.hypot(me.x - f.x, me.y - f.y) < 2.6) this._damage(30 * dt, f.by);
+    }
+  }
+
+  // Autoplay sightseeing: jump to a random landmark (or a random street).
+  jump() {
+    const me = this.me, map = this.map, g = map.pedGraph;
+    if (me.dead) return;
+    let spot = null;
+    const lms = map.landmarks.filter(l => !this.lastSpot || l.n !== this.lastSpot.n);
+    if (lms.length && Math.random() < 0.8) spot = lms[Math.floor(Math.random() * lms.length)];
+    else {
+      const u = Math.floor(Math.random() * g.adj.length);
+      spot = { n: map.streetName(g.x(u), g.y(u)) || 'Västerås', x: g.x(u), y: g.y(u), street: true };
+    }
+    this.lastSpot = spot;
+    // land on walkable ground a short walk from the sight
+    let best = null;
+    for (let k = 0; k < 30 && !best; k++) {
+      const a = Math.random() * 6.283, d = (spot.street ? 0 : 14) + k * 1.5;
+      const u = g.nearest(spot.x + Math.cos(a) * d, spot.y + Math.sin(a) * d, 40);
+      if (u >= 0 && !map.solid(g.x(u), g.y(u)) && !map.water(g.x(u), g.y(u))) best = [g.x(u), g.y(u)];
+    }
+    if (!best) return;
+    if (me.car) this._leaveCar(true);
+    me.x = best[0]; me.y = best[1];
+    this.cam.x = spot.street ? me.x : lerp(me.x, spot.x, 0.6); this.cam.y = spot.street ? me.y : lerp(me.y, spot.y, 0.6); this.cam.z = 0.8;
+    if (!spot.street) this.camHold = { x: spot.x, y: spot.y, z: 0.78, until: this.time + 7 };
+    this.link.send({ type: 'tp', x: me.x, y: me.y });
+    this.pilot.reset();
+    const el = $('place'); el.querySelector('.t').textContent = spot.n; el.querySelector('.s').textContent = spot.street ? 'Västerås' : 'Västerås · sevärdhet';
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    this.lastStreet = null;
   }
 
   _drive(dt, cars, peds, players) {
     const me = this.me, map = this.map, R = this.renderer, c = me.car, T = CAR_TYPES[c.t];
-    const ap = this.auto ? this.pilot.drive(dt, c, cars) : null;
-    const inp = ap ? { th: ap.th, st: ap.st, hb: ap.hb } : {
+    const ap = this.auto ? this.pilot.drive(dt, c, cars, players) : null;
+    const inp = c.rollV ? { th: 0, st: 0, hb: 0 } : ap ? { th: ap.th, st: ap.st, hb: ap.hb } : {
       th: (this.key('KeyW', 'ArrowUp') ? 1 : 0) - (this.key('KeyS', 'ArrowDown') ? 1 : 0),
       st: (this.key('KeyD', 'ArrowRight') ? 1 : 0) - (this.key('KeyA', 'ArrowLeft') ? 1 : 0),
       hb: this.key('Space') ? 1 : 0,
@@ -341,7 +594,7 @@ class Game {
       for (const o of cars) {
         if (Math.abs(o.x - c.x) > 14 || Math.abs(o.y - c.y) > 14 || o.sunk) continue;
         const imp = collideCars(c, o, false);
-        if (imp > 0) { impact = Math.max(impact, imp * (o.wreck || o.drv === 0 ? 1 : 0.8)); }
+        if (imp > 0) { impact = Math.max(impact, imp * (o.wreck || o.drv === 0 ? 1 : 0.8)); if (imp > 16 && Math.random() < 0.3 / n) this._flip(c, imp / 30); }
       }
     }
     const sp = Math.hypot(c.vx, c.vy);
@@ -350,6 +603,57 @@ class Game {
       R.sparks(c.x + Math.cos(c.a) * T.len / 2, c.y + Math.sin(c.a) * T.len / 2, Math.min(14, impact | 0));
       this.audio.crash(clamp(impact / 15, 0.2, 1)); R.shake = Math.max(R.shake, clamp(impact / 25, 0, 0.6));
     }
+    // ---- rolling over
+    if (c.rollV) {
+      c.roll += c.rollV * dt; c.vx *= 1 - 1.2 * dt; c.vy *= 1 - 1.2 * dt;
+      if (c.roll >= c.rollTo) {
+        c.rollV = 0; c.hp -= 30; R.shake = Math.max(R.shake, 0.5); this.audio.crash(1); R.sparks(c.x, c.y, 12);
+        if (c.rollTo === Math.PI) { c.roll = Math.PI; c.up = true; } else c.roll = 0;
+      }
+    }
+    if (c.up) { this.toast('Flipped onto the roof! Get clear before it blows!', 2.5); this._leaveCar(true); return; }
+    // curb trip: sliding sideways fast into a kerb rolls the car
+    const vr = -Math.sin(c.a) * c.vx + Math.cos(c.a) * c.vy;
+    if (Math.abs(vr) > 10 && !c.rollV) {
+      const sd = Math.sign(vr), px = c.x - Math.sin(c.a) * sd * (T.wid / 2 + 0.4), py = c.y + Math.cos(c.a) * sd * (T.wid / 2 + 0.4);
+      if (map.mat(px, py) === MAT.CURB && Math.random() < dt * 4) this._flip(c, Math.abs(vr) / 18);
+    }
+    // ---- street furniture
+    const sp0 = Math.hypot(c.vx, c.vy);
+    for (const i of map.props.near(c.x, c.y)) {
+      if (this.knocked.has(i)) continue;
+      const pr = map.props.list[i], info = PROP_INFO[pr[0]];
+      if (Math.abs(pr[1] - c.x) > 5 || Math.abs(pr[2] - c.y) > 5) continue;
+      const h = circleVsCar(pr[1], pr[2], info.r, c); if (!h) continue;
+      const sturdy = pr[0] === PROP.LAMP || pr[0] === PROP.BOLLARD;
+      if (sturdy && sp0 < 6) { c.x -= h[0] * h[2]; c.y -= h[1] * h[2]; c.vx *= 0.5; c.vy *= 0.5; continue; }
+      const vx = c.vx * 1.3 + (Math.random() - 0.5) * 4, vy = c.vy * 1.3 + (Math.random() - 0.5) * 4;
+      this.knocked.set(i, { x: pr[1], y: pr[2], a: pr[3], vx, vy, va: (Math.random() - 0.5) * 12, local: this.time + 1, seen: this.time });
+      this.link.send({ type: 'knock', id: i, vx, vy });
+      c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * sp0 / 15;
+      if (info.dmg > 5) R.shake = Math.max(R.shake, 0.25);
+      this._propFx(i, pr[1], pr[2], 1);
+      if (pr[0] === PROP.LAMP && sp0 > 22 && Math.random() < 0.5) this._flip(c, 0.6);
+    }
+    // oil slicks
+    for (const o of this.oils) if (Math.abs(o[0] - c.x) < 2.6 && Math.abs(o[1] - c.y) < 2.6 && sp0 > 4) c.av += (Math.random() - 0.5) * 30 * dt;
+    // ---- car weapons
+    this.cwT -= dt;
+    if (c.cw && c.ca > 0 && this.cwT <= 0 && !c.rollV && (this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot))) this._carWeapon(c, cars, peds, players);
+    // ---- drive-in shops
+    let shNear = null;
+    for (const sh of map.shops) {
+      const d = Math.hypot(sh.x - c.x, sh.y - c.y);
+      if (d < 45) shNear = sh;
+      if (this.shopDone === sh.id && d > sh.r + 3) this.shopDone = -1;
+      if (d < sh.r && sp0 < 3 && this.time > this.shopT && this.shopDone !== sh.id) {
+        this.shopT = this.time + 1.5;
+        if (this.me.money >= sh.price) this.link.send({ type: 'shop', id: sh.id });
+        else { this.shopDone = sh.id; this.toast(`${sh.name}: you need $${sh.price}`, 3); }
+      }
+    }
+    if (shNear && shNear !== this.shopNear) this.toast(`${shNear.name}: ${SHOP_LABEL[shNear.sells]} $${shNear.price}. Stop on the glowing pad`, 4);
+    this.shopNear = shNear;
     // tyre marks
     if (skid && sp > 3) this._tyreMarks(c, 'skid');
     else if (this.snow > 0.3 && sp > 1) this._tyreMarks(c, 'track');
@@ -374,7 +678,7 @@ class Game {
       }
     }
     // fire / explosion
-    if (c.hp <= 0 && !c.burnT) { c.burnT = 4.5; this.toast('Car on fire - get out! [E]', 2); }
+    if (c.hp <= 0 && !c.burnT) { c.burnT = 3; this.toast('Car on fire - get out! [E]', 2); }
     if (c.burnT) {
       c.burnT -= dt;
       if (Math.random() < 0.8) { R.fire(c.x, c.y); R.smoke(c.x, c.y, true); }
@@ -389,6 +693,49 @@ class Game {
     if (this.hit('KeyQ') || (ap && ap.horn)) { this.audio.horn(1); this.link.send({ type: 'horn' }); }
     me.x = c.x; me.y = c.y; me.a = c.a;
     if (this.hit('KeyE', 'Enter') || (ap && ap.exit)) this._leaveCar(true);
+  }
+
+  _flip(c, strength = 0.5) {
+    if (c.rollV || c.up || c.sunk) return;
+    c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || Math.random() < 0.45) ? Math.PI : Math.PI * 2; c.roll = 0;
+    this.toast('ROLLOVER!', 1.2);
+  }
+
+  _propFx(id, x, y, vol) {
+    const R = this.renderer, kind = this.map.props.list[id][0];
+    if (kind === PROP.LAMP) { R.sparks(x, y, 14, '#fff6c0'); R.sparks(x, y, 6, '#9fd8ff'); this.audio.crash(vol * 0.8); }
+    else if (kind === PROP.BIN) { R.debris(x, y, 10, ['#3a5a3a', '#d8d0b0', '#8a6a4a', '#c0c8d0']); R.addDecal({ k: 'litter', x, y, s: Math.random() * 1e4 | 0 }); this.audio.door(vol); }
+    else if (kind === PROP.BENCH) { R.debris(x, y, 12, ['#7a5230', '#5a3a20']); this.audio.crash(vol * 0.5); }
+    else { R.sparks(x, y, 6); this.audio.crash(vol * 0.6); }
+  }
+
+  _carWeapon(c, cars, peds, players) {
+    const me = this.me, R = this.renderer, cw = CAR_WEAPONS[c.cw], T = CAR_TYPES[c.t];
+    const ca = Math.cos(c.a), sa = Math.sin(c.a);
+    this.cwT = cw.rate; c.ca--;
+    if (cw.key === 'cmg') {
+      const shots = [], hits = [];
+      for (const sd of [-1, 1]) {
+        const sx = c.x + ca * (T.len / 2 + 0.3) - sa * sd * (T.wid / 2 - 0.3), sy = c.y + sa * (T.len / 2 + 0.3) + ca * sd * (T.wid / 2 - 0.3);
+        const a = c.a + (Math.random() - 0.5) * 0.05;
+        const { dist, hit } = this._ray(sx, sy, a, cw.range, cars, peds, players);
+        shots.push([a, dist]); if (hit) hits.push(hit);
+        R.tracer(sx, sy, a, dist); R.muzzle(sx - ca * 0.7, sy - sa * 0.7, a);
+        const hx = sx + Math.cos(a) * dist, hy = sy + Math.sin(a) * dist;
+        if (!hit) R.sparks(hx, hy, 2); else if (hit.k === 'car') R.sparks(hx, hy, 3, '#fff'); else R.blood(hx, hy, 5);
+      }
+      this.audio.shot(0.7);
+      this.link.send({ type: 'shoot', x: c.x + ca * T.len / 2, y: c.y + sa * T.len / 2, w: W.mg, shots, hits });
+    } else if (cw.key === 'crocket') {
+      const fx = c.x + ca * (T.len / 2 - 0.3), fy = c.y + sa * (T.len / 2 - 0.3);
+      const q = makeProjectile('rocket', fx, fy, c.a, me.id); q.vx += c.vx; q.vy += c.vy;
+      this.projs.push(q); R.muzzle(fx, fy, c.a); this.audio.rocket(1);
+      this.link.send({ type: 'proj', p: 'rocket', x: fx, y: fy, a: c.a });
+    } else {
+      const bx = c.x - ca * (T.len / 2 + 0.8), by = c.y - sa * (T.len / 2 + 0.8);
+      if (cw.key === 'oil') { this.link.send({ type: 'oil', x: bx, y: by }); this.audio.splash(0.4); }
+      else { this.link.send({ type: 'mine', x: bx, y: by }); this.audio.door(1); }
+    }
   }
 
   _tyreMarks(c, kind) {
@@ -411,15 +758,16 @@ class Game {
       const x = c.x + Math.sin(c.a) * side * (T.wid / 2 + 0.7), y = c.y - Math.cos(c.a) * side * (T.wid / 2 + 0.7);
       if (!this.map.solid(x, y)) { me.x = x; me.y = y; break; }
     }
-    if (send) this.link.send({ type: 'exit', car: { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp } });
+    if (send) this.link.send({ type: 'exit', car: { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, up: !!c.up, ca: c.ca || 0 } });
     this.audio.skid(false);
     this.tracks.delete(c.id);
     me.car = null;
   }
 
   _damage(amount, by, toCar) {
-    const me = this.me; if (me.dead) return;
+    const me = this.me; if (me.dead || !(amount > 0)) return;
     if (toCar && me.car) { me.car.hp -= amount; return; }
+    const ab = Math.min(me.armor, amount * 0.6); me.armor -= ab; amount -= ab;
     me.hp -= amount;
     $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
     if (me.hp <= 0) {
@@ -429,6 +777,7 @@ class Game {
       this.renderer.blood(me.x, me.y, 20);
       this.link.send({ type: 'died', by, carId });
       this.bigText('WASTED', '#ff3b3b');
+      me.ammo = startAmmo(); me.w = W.pistol; me.armor = 0; // lose your arsenal, GTA 2 style
     }
   }
 
@@ -442,14 +791,66 @@ class Game {
     }
     const players = v.players.slice();
     players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, dead: me.dead, name: this.name, color: me.color, isMe: true });
-    this.renderer.render({ cam: this.cam, clock: this.clock, weather: this.weather, wi: this.wi, snow: this.snow, cars, peds: v.peds, players, me: me, time: this.time, dt });
+    this.renderer.render({ cam: this.cam, clock: this.clock, weather: this.weather, wi: this.wi, snow: this.snow, cars, peds: v.peds, players, me: me, time: this.time, dt, pickups: this.pickups, projs: this.projs, knocked: this.knocked, mines: this.mines, oils: this.oils, shops: this.map.shops });
+    this._arrows(v.players);
     this.hudT -= dt;
     if (this.hudT <= 0) { this.hudT = 0.1; this._hud(); }
     this._minimap(cars, players);
   }
 
+  // GTA 2 style: a coloured arrow at the screen edge for every other player.
+  _arrows(players) {
+    const R = this.renderer, g = R.sctx, SW = R.screen.width, SH = R.screen.height, me = this.me, dpr = R.dpr;
+    const cx = SW / 2, cy = SH / 2, ex = SW / 2 - 34 * dpr, ey = SH / 2 - 34 * dpr;
+    g.save();
+    g.font = `${Math.round(8 * dpr)}px "Press Start 2P", monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const p of players) {
+      if (p.dead) continue;
+      const [X, Y] = R.worldToScreen(p.x, p.y).map(v => v * dpr);
+      const onScreen = X > 20 * dpr && X < SW - 20 * dpr && Y > 20 * dpr && Y < SH - 20 * dpr;
+      const dist = Math.hypot(p.x - me.x, p.y - me.y);
+      const a = Math.atan2(Y - cy, X - cx);
+      let ax, ay;
+      if (onScreen) { ax = X; ay = Y - 34 * dpr * (1 + 0.12 * Math.sin(this.time * 6)); }
+      else {
+        const k = 1 / Math.sqrt((Math.cos(a) / ex) ** 2 + (Math.sin(a) / ey) ** 2);
+        ax = cx + Math.cos(a) * k; ay = cy + Math.sin(a) * k;
+      }
+      const s = (onScreen ? 9 : 13) * dpr * (1 + 0.1 * Math.sin(this.time * 8 + p.id));
+      g.translate(ax, ay); g.rotate(onScreen ? Math.PI / 2 : a);
+      g.shadowColor = p.color; g.shadowBlur = 14 * dpr;
+      g.fillStyle = p.color; g.strokeStyle = '#000'; g.lineWidth = 2 * dpr;
+      g.beginPath(); g.moveTo(s, 0); g.lineTo(-s * 0.8, -s * 0.75); g.lineTo(-s * 0.35, 0); g.lineTo(-s * 0.8, s * 0.75); g.closePath();
+      g.stroke(); g.fill();
+      g.setTransform(1, 0, 0, 1, 0, 0); g.shadowBlur = 0;
+      if (!onScreen) {
+        const tx = ax - Math.cos(a) * 26 * dpr, ty = ay - Math.sin(a) * 18 * dpr;
+        g.fillStyle = '#000'; g.fillText(`${Math.round(dist)}m`, tx + 1.5 * dpr, ty + 1.5 * dpr);
+        g.fillStyle = p.color; g.fillText(`${Math.round(dist)}m`, tx, ty);
+      }
+    }
+    g.restore();
+  }
+
   _hud() {
     const me = this.me;
+    const w = WEAPONS[me.w];
+    if (this._hw !== me.w) {
+      this._hw = me.w;
+      const c = $('wicon'), g = c.getContext('2d'); g.clearRect(0, 0, 22, 22);
+      drawGlyph(g, me.w, w.color, 4, 4, 2);
+      $('wname').textContent = w.name; $('wname').style.color = w.color;
+    }
+    $('wammo').textContent = w.kind === 'melee' ? '∞' : String(me.ammo[me.w]);
+    $('armor').style.display = me.armor > 0 ? 'block' : 'none';
+    $('armorfill').style.width = clamp(me.armor, 0, 100) + '%';
+    const snap = this.snaps[this.snaps.length - 1];
+    if (snap) {
+      let lead = null;
+      for (const p of snap.P) if (!lead || p[10] > lead[10]) lead = p;
+      const lr = lead && this.roster.get(lead[0]);
+      $('frags').innerHTML = `FRAGS ${me.kills}/${this.fragLimit}` + (lr && lead[10] > 0 ? `<br><span class="lead">LEADER: <span style="color:${lr.color}">${esc(lr.name.replace(' [BOT]', ''))}</span> ${lead[10]}</span>` : '');
+    }
     $('money').textContent = '$' + String(me.money).padStart(7, '0');
     const stars = Math.floor(me.wanted + 0.001);
     $('wanted').innerHTML = [0, 1, 2, 3, 4].map(i => `<span class="${i < stars ? 'on' : ''}${i === stars && me.wanted % 1 > 0.3 ? ' half' : ''}">★</span>`).join('');
@@ -470,11 +871,11 @@ class Game {
 
   _scoreboard() {
     const snap = this.snaps[this.snaps.length - 1];
-    const rows = [...this.roster.entries()].map(([id, r]) => {
+    const rows = [...this.roster.entries()].sort((a, b) => ((snap && snap.pl.get(b[0])) || [])[10] - ((snap && snap.pl.get(a[0])) || [])[10]).map(([id, r]) => {
       const p = snap && snap.pl.get(id);
       return `<tr><td style="color:${r.color}">${esc(r.name)}${id === this.me.id ? ' (you)' : ''}</td><td>$${p ? p[9] : 0}</td><td>${p ? p[10] : 0}</td><td>${'★'.repeat(p ? Math.floor(p[6]) : 0)}</td></tr>`;
     });
-    $('scores').innerHTML = `<table><tr><th>Player</th><th>Cash</th><th>Frags</th><th>Wanted</th></tr>${rows.join('')}</table>`;
+    $('scores').innerHTML = `<div style="text-align:center;margin-bottom:8px">DEATHMATCH · FIRST TO ${this.fragLimit}</div><table><tr><th>Player</th><th>Cash</th><th>Frags</th><th>Wanted</th></tr>${rows.join('')}</table>`;
   }
 
   _buildMinimap() {
@@ -532,6 +933,7 @@ class Game {
     const b = $('autobtn'); b.textContent = on ? '■ STOP AUTOPLAY' : '▶ AUTOPLAY'; b.classList.toggle('on', on);
     $('autobadge').style.display = on ? 'block' : 'none';
     this.toast(msg || (on ? 'Autoplay on: sit back and watch' : 'Autoplay off'), 2);
+    if (on && !msg) setTimeout(() => this.auto && this.toast('Tap the screen to jump to a new place', 3), 1500);
   }
 
   toast(text, dur = 2) {

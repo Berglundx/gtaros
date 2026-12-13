@@ -167,3 +167,54 @@ export function coneSprite() {
   g.fillStyle = gr; g.beginPath(); g.moveTo(0, H / 2 - 4); g.lineTo(W, 0); g.lineTo(W, H); g.lineTo(0, H / 2 + 4); g.closePath(); g.fill();
   return coneCv;
 }
+
+// ---- weapon / pickup icons: 7x7 glyphs ('#' = icon colour, '+' = white highlight)
+const GLYPHS = [
+  ['.......', '..##...', '.####..', '.#####.', '.#####.', '..###..', '.......'], // fists
+  ['.......', '.#####.', '.#####.', '...#...', '...##..', '.......', '.......'], // pistol
+  ['.......', '#######', '.######', '..#.#..', '..#....', '.......', '.......'], // machine gun
+  ['.......', '#######', '#######', '....##.', '.....#.', '.......', '.......'], // shotgun
+  ['...#...', '..##...', '.##....', '#####..', '...##..', '...#...', '..#....'], // electro
+  ['.....+.', '....##.', '.####+#', '##..##.', '##...+.', '.......', '.......'], // flamethrower
+  ['.......', '##.....', '#######', '#######', '##.....', '.......', '.......'], // rocket
+  ['...+...', '..###..', '.#####.', '.#####.', '.#####.', '..###..', '.......'], // grenade
+  ['...+...', '...#...', '..###..', '..###..', '.#####.', '.#####.', '.......'], // molotov
+  ['.......', '..###..', '..###..', '#######', '..###..', '..###..', '.......'], // health
+  ['.......', '#######', '#######', '.#####.', '.#####.', '..###..', '...#...'], // armour
+];
+const _pick = new Map();
+export function pickupSprite(k, col) {
+  const key = k + col; let c = _pick.get(key); if (c) return c;
+  const S = 11; c = mk(S, S); const g = c.getContext('2d');
+  g.fillStyle = '#0d0f18'; g.fillRect(0, 0, S, S);
+  g.fillStyle = col; g.fillRect(0, 0, S, 1); g.fillRect(0, S - 1, S, 1); g.fillRect(0, 0, 1, S); g.fillRect(S - 1, 0, 1, S);
+  const gl = GLYPHS[k] || GLYPHS[1];
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+    const ch = gl[y][x]; if (ch === '.') continue;
+    g.fillStyle = ch === '+' ? '#fff' : col; g.fillRect(x + 2, y + 2, 1, 1);
+  }
+  _pick.set(key, c); return c;
+}
+export function drawGlyph(g, k, col, x0, y0, px) {
+  const gl = GLYPHS[k] || GLYPHS[1];
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+    const ch = gl[y][x]; if (ch === '.') continue;
+    g.fillStyle = ch === '+' ? '#fff' : col; g.fillRect(x0 + x * px, y0 + y * px, px, px);
+  }
+}
+
+// Underside of a car (rolled onto its roof): chassis, exhaust and four tyres.
+const underCache = new Map();
+export function underSprite(t) {
+  if (underCache.has(t)) return underCache.get(t);
+  const T = CAR_TYPES[t], W = Math.round(T.len * PPM), H = Math.round(T.wid * PPM);
+  const cv = mk(W + 2, H + 2), g = cv.getContext('2d');
+  const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x + 1, y + 1, w, h); };
+  r(0, 1, W, H - 2, '#2a2b30'); r(1, 0, W - 2, H, '#2a2b30');
+  r(2, Math.floor(H / 2) - 1, W - 4, 2, '#45474e'); // drive shaft
+  r(1, 2, W - 2, 1, '#38393f'); r(1, H - 3, W - 2, 1, '#38393f');
+  r(0, Math.floor(H / 2) - 1, 2, 1, '#777'); // exhaust
+  for (const x of [2, W - 5]) for (const y of [0, H - 2]) r(x, y, 3, 2, '#0c0c0e');
+  const s = { img: cv, w: W, h: H };
+  underCache.set(t, s); return s;
+}
