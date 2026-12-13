@@ -72,6 +72,7 @@ export class Audio {
   explosion(vol = 1) { this._noiseBurst(1.6, 300, 0.9 * vol); this._noiseBurst(0.4, 1200, 0.4 * vol); }
   thunder() { setTimeout(() => this._noiseBurst(3, 140, 0.8), 400 + Math.random() * 1500); }
   crash(vol = 1) { this._noiseBurst(0.25, 900, 0.5 * vol, 'bandpass', 0.8); }
+  thud(vol = 1) { if (!this.ctx) return; this._tone('sine', 140, 45, 0.18, 0.35 * vol); this._noiseBurst(0.08, 400, 0.35 * vol); }
   splat(vol = 1) { this._noiseBurst(0.15, 500, 0.5 * vol); }
   splash(vol = 1) { this._noiseBurst(0.6, 800, 0.4 * vol, 'bandpass'); }
   door(vol = 1) { this._noiseBurst(0.08, 300, 0.4 * vol, 'bandpass', 3); }

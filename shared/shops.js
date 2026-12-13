@@ -1,5 +1,5 @@
 // Drive-in garages (GTA 2 style): park inside the glowing pad to buy car weapons, a respray or repairs.
-// Placed at real garages / fuel stations in Västerås centrum (from Overture places data).
+// Placed at the real garages / fuel stations in Västerås (addresses from Overture places data).
 
 // Car weapons: index stored on the car as `cw`, ammo as `ca`
 export const CAR_WEAPONS = [
@@ -10,14 +10,16 @@ export const CAR_WEAPONS = [
   { key: 'mines', name: 'MINES', rate: 0.9, ammo: 8, color: '#8aff5a' },
 ];
 
-// at: approximate location (map metres); the pad snaps to the nearest street
+// ll: real address [lon, lat] (Overture places data); the pad snaps to the nearest street
 export const SHOPS = [
-  { name: 'Ramström Bilverkstad', sells: 'cmg', price: 600, at: [1265, 945] },
-  { name: 'RW Automotive', sells: 'crocket', price: 1200, at: [1966, 421] },
-  { name: 'MekoPartner Bilverkstad', sells: 'mines', price: 800, at: [2136, 354] },
-  { name: 'Preem', sells: 'oil', price: 300, at: [1079, 1900] },
-  { name: 'Däckia', sells: 'respray', price: 200, at: [1694, 881] },
-  { name: 'Mecena Bilservice', sells: 'repair', price: 150, at: [2429, 717] },
+  { name: 'Ramström Bilverkstad', sells: 'cmg', price: 600, ll: [16.60363, 59.61613] },      // Brandthovdagatan 2
+  { name: 'RW Automotive', sells: 'crocket', price: 1200, ll: [16.56091, 59.61670] },        // Pressverksgatan 4
+  { name: 'MekoPartner Bilverkstad', sells: 'mines', price: 800, ll: [16.56393, 59.61730] }, // Malmabergsgatan 23
+  { name: 'Preem', sells: 'oil', price: 300, ll: [16.54516, 59.60331] },                     // Lögarängsvägen 1
+  { name: 'Preem Stockholmsvägen', sells: 'oil', price: 300, ll: [16.60157, 59.61362] },     // Stockholmsvägen 128
+  { name: 'Däckia', sells: 'respray', price: 200, ll: [16.55607, 59.61253] },                // Östermalmsgatan 1
+  { name: 'Mecena Bilservice', sells: 'repair', price: 150, ll: [16.56914, 59.61401] },      // Pilgatan 8
+  { name: 'Markörens Bilverkstad', sells: 'repair', price: 150, ll: [16.54776, 59.62485] },  // Emausgatan 35
 ];
 export const SHOP_COLORS = { cmg: '#ff9a2a', crocket: '#ff3b6b', mines: '#8aff5a', oil: '#9a7cff', respray: '#41e2ff', repair: '#ffe14a' };
 export const SHOP_LABEL = { cmg: 'CAR MACHINE GUNS', crocket: 'CAR ROCKETS', mines: 'MINES', oil: 'OIL SLICK', respray: 'RESPRAY · LOSE THE COPS', repair: 'REPAIR' };
@@ -25,8 +27,9 @@ export const SHOP_LABEL = { cmg: 'CAR MACHINE GUNS', crocket: 'CAR ROCKETS', min
 export function placeShops(map) {
   const g = map.carGraph;
   return SHOPS.map((s, id) => {
-    const u = g.nearest(s.at[0], s.at[1], 200);
-    const x = u >= 0 ? g.x(u) : s.at[0], y = u >= 0 ? g.y(u) : s.at[1];
+    const [ax, ay] = map.proj(s.ll[0], s.ll[1]);
+    const u = g.nearest(ax, ay, 200);
+    const x = u >= 0 ? g.x(u) : ax, y = u >= 0 ? g.y(u) : ay;
     return { ...s, id, x, y, r: 5.5 };
   });
 }

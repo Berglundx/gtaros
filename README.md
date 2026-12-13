@@ -1,8 +1,9 @@
 # AROS CITY: top-down mayhem in Västerås
 
 A multiplayer, top-down, pixel-art car game in the spirit of the classic overhead crime games.
-It is set on a **real map of Västerås centrum**: every street, building footprint, Svartån, the
-railway and the Mälaren shoreline come from OpenStreetMap data (via Overture Maps).
+It is set on a **real map of Västerås**: centrum, Gideonsberg, Östermalm, Kopparlunden, Malmaberg and
+Brandthovda/Hälla. Every street, building footprint, Svartån, the railway and the Mälaren shoreline
+come from OpenStreetMap data (via Overture Maps).
 
 ![](docs/screenshot.png)
 
@@ -21,7 +22,7 @@ and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on
 **WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
 flees the police, picks up weapons, hunts the other players, buys car guns at the workshops and
 cycles the weather. **Tap or click the screen** during autoplay to jump to a random place: usually
-a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget…), sometimes a random street.
+a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget, Gideonsberg, Ramström on Brandthovdagatan…), sometimes a random street.
 Tap **STOP AUTOPLAY** or press a movement key to take over.
 
 **PLAY OFFLINE** runs the entire world simulation inside the browser, so no server is needed.
@@ -51,7 +52,8 @@ hosted anywhere.
 
 ## Features
 
-- **Real Västerås**: 2,161 buildings with heights, 2,389 road segments with their real names
+- **Real Västerås**: about 5 × 3.5 km, from centrum and the Mälaren shore north to Gideonsberg
+  and east to Brandthovda. 7,400 buildings with heights, 6,400 road segments with their real names
   (the street name pops up as you drive), one-way streets, crossings, sidewalks, cobbled squares
   (Stora torget, Fiskartorget…), parks, railway, Svartån and Mälaren. Skrapan towers over
   Kopparbergsvägen.
@@ -59,11 +61,17 @@ hosted anywhere.
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
   generated pixel by pixel from the map.
 - **Lighting & glow**: a December day/night cycle (sunset ~14:45, long nights) with a lightmap
-  for street lamps, headlight cones, tail and brake lights, police lightbars, fire and explosions.
-  Lit windows and neon feed a bloom pass.
+  for 9,000 street lamps, tail and brake lights, police lightbars, fire and explosions. Headlights
+  are raycast through the city: the beams light the street up to 45 m ahead, stop at buildings
+  and splash onto the walls they hit, and show as haze in fog, rain and snow. Lit windows spill
+  warm light onto the pavement. Lamps, windows, neon and lights feed a two-pass bloom.
 - **Weather**: snow that settles on streets and roofs and records tyre tracks and footprints,
   rain with wet reflective asphalt and puddles, thunderstorms with lightning, and fog rolling over
   the city. Snow also makes the cars slide.
+- **Pedestrians**: run them over like in the old games. At speed the body is thrown down the street
+  in a spray of blood and you leave red tyre tracks; a slow bump knocks them over and they get back
+  up and run. Several in a row score DOUBLE SPLAT, TRIPLE SPLAT… up to CARNAGE with cash bonuses.
+  Pedestrians dive out of the way when they see you coming, and players on foot get thrown aside.
 - **Gameplay**: carjack anything (drivers get thrown out), 8 vehicle types (sedan, compact,
   sport, taxi, van, pickup, police, bus), drift physics, crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
@@ -88,20 +96,19 @@ hosted anywhere.
 - **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or hitting a lamp
   post at speed. A car that lands on its roof catches fire, and any car that takes too much damage
   burns for a few seconds and then explodes, which can set off a chain reaction.
-- **Drive-in workshops**: stop on a glowing pad to buy car upgrades:
+- **Drive-in workshops** at their real addresses: stop on a glowing pad to buy car upgrades:
 
-  | Workshop | Fits | Price |
-  | --- | --- | --- |
-  | Ramström Bilverkstad | twin bonnet machine guns | $600 |
-  | RW Automotive | roof rocket launcher | $1200 |
-  | MekoPartner Bilverkstad | mine dropper | $800 |
-  | Preem | oil-slick sprayer | $300 |
-  | Däckia | respray: new colour, wanted level cleared | $200 |
-  | Mecena Bilservice | full repair | $150 |
+  | Workshop | Address | Fits | Price |
+  | --- | --- | --- | --- |
+  | Ramström Bilverkstad | Brandthovdagatan 2 | twin bonnet machine guns | $600 |
+  | RW Automotive | Pressverksgatan 4 | roof rocket launcher | $1200 |
+  | MekoPartner Bilverkstad | Malmabergsgatan 23 | mine dropper | $800 |
+  | Preem | Lögarängsvägen 1, Stockholmsvägen 128 | oil-slick sprayer | $300 |
+  | Däckia | Östermalmsgatan 1 | respray: new colour, wanted level cleared | $200 |
+  | Mecena Bilservice, Markörens Bilverkstad | Pilgatan 8, Emausgatan 35 | full repair | $150 |
 
-  The names belong to real Västerås businesses. The pads are placed on centrum streets inside
-  the mapped area and are not at the real addresses. For example, A. Ramströms Bilbärgning is
-  really at Brandthovdagatan, outside the current map.
+  The names and addresses are real Västerås businesses (from the Overture places data); the game
+  is not affiliated with any of them.
 - **Multiplayer**: an authoritative Node server runs traffic, pedestrians, police, weather and
   the clock. Clients predict their own player and car, interpolate everything else, and only
   receive what is within 170 m.
@@ -110,6 +117,7 @@ hosted anywhere.
 
 ```
 tools/fetch_overture.py   download Overture Maps (OSM) parquet row groups for the bbox
+tools/geo.py              map extent and projection shared by the build tools
 tools/landmarks.py        style landmarks (colours, roofs, spires, towers) and list sightseeing spots
 tools/build_map.py        rasterise to a 0.5 m material grid + JSON (buildings, roads, graphs, lamps, trees)
 tools/build_web.sh        static single-player build → dist/
@@ -127,7 +135,7 @@ client/                   browser game
   main.js                 input, prediction, interpolation, combat, HUD, minimap
   autopilot.js            the autoplay AI
   audio.js                WebAudio synth sounds
-data/                     generated map (map.json, map.png for browsers, map.bin.gz for the server)
+data/                     generated map (map.json, map-N.png strips for browsers, map.bin.gz for the server)
 ```
 
 The material grid is both what you see (each 0.5 m cell becomes 2×2 textured pixels) and what you
@@ -135,9 +143,8 @@ collide with, so the map and the physics always match.
 
 ### Rebuilding or extending the map
 
-The bounding box is set at the top of `tools/fetch_overture.py` and `tools/build_map.py`
-(`BBOX = (16.526, 59.600, 16.570, 59.6205)`, about 2.5 × 2.3 km around centrum). Widen it to
-add more of Västerås, then:
+The bounding box is set in `tools/geo.py` (`BBOX = (16.526, 59.600, 16.614, 59.632)`, about
+5 × 3.5 km). Widen it to add more of Västerås, then:
 
 ```bash
 pip install pyarrow shapely pillow numpy

@@ -14,14 +14,9 @@ from shapely.ops import transform
 from PIL import Image, ImageDraw
 
 RAW, OUT = sys.argv[1], sys.argv[2]
-BBOX = (16.526, 59.600, 16.570, 59.6205)
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+from geo import BBOX, LAT0, MX, MY, proj
 CELL = 0.5
-LAT0 = (BBOX[1] + BBOX[3]) / 2
-MX = 111320 * math.cos(math.radians(LAT0))
-MY = 110574
-
-def proj(lon, lat):
-    return (lon - BBOX[0]) * MX, (BBOX[3] - lat) * MY
 
 WIDTH_M = proj(BBOX[2], BBOX[1])[0]
 HEIGHT_M = proj(BBOX[2], BBOX[1])[1]
@@ -367,17 +362,22 @@ trees = [t for t in trees if 0 <= t[0] < WIDTH_M and 0 <= t[1] < HEIGHT_M and
 spawn = spawn_xy or proj(16.5436, 59.6104)  # Stora torget
 meta = {'cell': CELL, 'w': GW, 'h': GH, 'widthM': round(WIDTH_M, 1), 'heightM': round(HEIGHT_M, 1),
         'bbox': BBOX, 'materials': M, 'spawn': [round(spawn[0], 1), round(spawn[1], 1)],
-        'roadClasses': CLS, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation'}
+        'roadClasses': CLS, 'strip': 2048, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation'}
 out = {'meta': meta, 'buildings': buildings, 'roads': road_out, 'rails': rail_out, 'carGraph': car_graph,
        'pedGraph': ped_graph, 'lamps': lamps, 'trees': trees}
 import os; os.makedirs(OUT, exist_ok=True)
 with open(f'{OUT}/map.json', 'w') as f: json.dump(out, f, separators=(',', ':'), ensure_ascii=False)
 with gzip.open(f'{OUT}/map.bin.gz', 'wb', 9) as f: f.write(img.tobytes())
-# browser-friendly copy: 3 grid cells packed per RGB pixel, lossless PNG
-import numpy as np
+# browser-friendly copy: 3 grid cells packed per RGB pixel, lossless PNG, cut into horizontal strips
+# so no single image exceeds mobile canvas limits (iOS: 16.7 Mpx)
+import numpy as np, glob
 W3 = (GW + 2) // 3
 arr = np.zeros((GH, W3 * 3), np.uint8); arr[:, :GW] = np.asarray(img)
-Image.fromarray(arr.reshape(GH, W3, 3), 'RGB').save(f'{OUT}/map.png', optimize=True)
+arr = arr.reshape(GH, W3, 3)
+for f in glob.glob(f'{OUT}/map*.png'): os.remove(f)
+STRIP = 2048
+for i, y0 in enumerate(range(0, GH, STRIP)):
+    Image.fromarray(arr[y0:y0 + STRIP], 'RGB').save(f'{OUT}/map-{i}.png', optimize=True)
 # debug preview
 pal = {0: (70, 110, 60), 1: (50, 120, 55), 2: (150, 150, 145), 3: (55, 55, 60), 4: (230, 230, 230), 5: (170, 160, 140),
        6: (120, 70, 70), 7: (40, 80, 140), 8: (200, 120, 90), 9: (90, 80, 70), 10: (60, 140, 60), 11: (30, 80, 40),

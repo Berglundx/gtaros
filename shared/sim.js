@@ -105,10 +105,10 @@ export class World {
     const kinds = [[W.pistol, 3], [W.mg, 3], [W.shotgun, 2.5], [W.electro, 1.4], [W.flame, 1.4], [W.rocket, 1.2], [W.grenade, 2], [W.molotov, 2], [PICK_HEALTH, 2.6], [PICK_ARMOR, 2]];
     const tot = kinds.reduce((s, k) => s + k[1], 0);
     const pts = [];
-    for (let tries = 0; pts.length < 180 && tries < 8000; tries++) {
+    for (let tries = 0; pts.length < 300 && tries < 20000; tries++) {
       const u = Math.floor(this.R() * n);
       const x = g.x(u), y = g.y(u), d = Math.hypot(x - sx, y - sy);
-      if (this.R() > Math.exp(-d / 650)) continue;
+      if (this.R() > 0.12 + Math.exp(-d / 700)) continue;
       if (this.map.solid(x, y) || this.map.water(x, y)) continue;
       if (pts.some(p => Math.abs(p[0] - x) < 22 && Math.abs(p[1] - y) < 22)) continue;
       pts.push([x, y]);
@@ -247,6 +247,11 @@ export class World {
         break;
       }
       case 'hit': this._applyHit(p, msg, msg.dmg || 100); break;
+      case 'bonus': { // splat combo reward (validated loosely: must have just run someone over)
+        const n = clamp(msg.n | 0, 2, 8);
+        if (p.car >= 0 && this.time - (p.lastSplat || -9) < 1) p.money += (n - 1) * 50;
+        break;
+      }
       case 'died': {
         if (p.dead && p.diedT > this.time - 2) break;
         p.dead = true; p.diedT = this.time;
@@ -280,6 +285,14 @@ export class World {
     if (h.k === 'ped') {
       const e = this.peds.get(h.id);
       if (e && e.st !== 2) {
+        if (h.how === 'car') {
+          const vx = clamp(+h.vx || 0, -40, 40), vy = clamp(+h.vy || 0, -40, 40);
+          if (dmg < e.hp) { // knocked down, gets up and runs
+            e.hp -= dmg; this._knockPed(e, vx * 0.7, vy * 0.7); this._crime(p, e.cop ? 1 : 0.3);
+            this.event({ k: 'bump', x: r2(e.x), y: r2(e.y), id: e.id }); return;
+          }
+          e.hp = 0; this._killPed(e, 'splat', vx, vy); p.money += 10; p.lastSplat = this.time; this._crime(p, e.cop ? 2 : 0.6); return;
+        }
         e.hp -= dmg;
         if (e.hp <= 0) { this._killPed(e, h.how === 'car' ? 'splat' : kind === 'flame' || kind === 'electro' ? 'burn' : 'shot'); p.money += 10; p.kills += 0; this._crime(p, e.cop ? 2 : 0.6); }
         else if (!e.cop) { e.st = 1; e.fleeT = 6; e.fx = p.x; e.fy = p.y; }
@@ -295,7 +308,13 @@ export class World {
       if (c.t === CAR.police) this._crime(p, 1);
     } else if (h.k === 'player') {
       const o = this.players.get(h.id);
-      if (o && o !== p && !o.dead) this._hurt(o, dmg, p.id);
+      if (o && o !== p && !o.dead) {
+        if (h.how === 'car' && o.car < 0) {
+          const vx = clamp(+h.vx || 0, -40, 40) * 0.6, vy = clamp(+h.vy || 0, -40, 40) * 0.6;
+          if (o.bot) { o.kvx = vx; o.kvy = vy; } else this.send(o.id, { type: 'shove', vx, vy });
+        }
+        this._hurt(o, dmg, p.id);
+      }
     }
   }
 
@@ -535,15 +554,23 @@ export class World {
     c.vx *= 0.3; c.vy *= 0.3;
   }
 
-  _killPed(e, how) {
+  _knockPed(e, vx, vy) {
+    e.st = 4; e.downT = 1.6 + this.R() * 1.2; e.vx = vx; e.vy = vy; e.va = (this.R() - 0.5) * 12;
+  }
+
+  _killPed(e, how, vx = 0, vy = 0) {
     e.st = 2; e.deadT = 25; e.hp = 0;
+    if (vx || vy) { // thrown by the car: tumble and slide along the street
+      const sp = Math.hypot(vx, vy), k = 0.75 + this.R() * 0.25, side = (this.R() - 0.5) * 0.5;
+      e.vx = (vx - vy * side) * k; e.vy = (vy + vx * side) * k; e.va = (this.R() - 0.5) * Math.min(30, sp * 1.2);
+    }
     this.event({ k: how === 'shot' ? 'shot_ped' : how, x: r2(e.x), y: r2(e.y), id: e.id });
     this._panic(e.x, e.y, 20);
   }
 
   _panic(x, y, r, mild = false) {
     for (const e of this.peds.values()) {
-      if (e.st === 2) continue;
+      if (e.st === 2 || e.st === 4) continue;
       if (e.st !== 3 && Math.hypot(e.x - x, e.y - y) < r) { e.st = 1; e.fleeT = mild ? 2 : 6 + this.R() * 4; e.fx = x; e.fy = y; }
     }
   }
@@ -952,8 +979,22 @@ export class World {
     moveWalker(e, mx / md * sp, my / md * sp, this.map, 0.3);
   }
 
+  _slide(e, dt) {
+    if (!e.vx && !e.vy) return;
+    const sp = Math.hypot(e.vx, e.vy), f = Math.max(0, 1 - dt * (sp > 6 ? 2.2 : 5));
+    const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+    if (this.map.solid(nx, ny)) { e.vx *= -0.25; e.vy *= -0.25; } else { e.x = nx; e.y = ny; }
+    e.a += (e.va || 0) * dt; e.vx *= f; e.vy *= f; e.va = (e.va || 0) * f;
+    if (Math.hypot(e.vx, e.vy) < 0.2) e.vx = e.vy = e.va = 0;
+  }
+
   _ped(e, dt, cars, players) {
-    if (e.st === 2) { e.deadT -= dt; return; }
+    if (e.st === 2) { e.deadT -= dt; this._slide(e, dt); return; }
+    if (e.st === 4) { // knocked down
+      this._slide(e, dt); e.downT -= dt;
+      if (e.downT <= 0) { e.vx = e.vy = 0; if (e.cop && e.chase != null) { e.st = 3; } else { e.st = 1; e.fleeT = 6; e.fx = e.x - Math.cos(e.a); e.fy = e.y - Math.sin(e.a); } }
+      return;
+    }
     // AI cars running over peds
     const nearCars = this._carsNear(e.x, e.y);
     for (const c of nearCars) {
@@ -961,14 +1002,22 @@ export class World {
       const sp = Math.hypot(c.vx, c.vy);
       const hit = circleVsCar(e.x, e.y, 0.35, c);
       if (hit) {
-        if (sp > 4) { this._killPed(e, 'splat'); return; }
+        if (sp > 6) { this._killPed(e, 'splat', c.vx, c.vy); return; }
+        if (sp > 2.5) { this._knockPed(e, c.vx * 0.7, c.vy * 0.7); this.event({ k: 'bump', x: r2(e.x), y: r2(e.y), id: e.id }); return; }
         moveWalker(e, hit[0] * hit[2], hit[1] * hit[2], this.map);
       }
     }
     // flee from fast cars heading at us
     if (e.st === 0) for (const c of nearCars) {
       const dx = e.x - c.x, dy = e.y - c.y, d = Math.hypot(dx, dy);
-      if (d < 9 && d > 0.1) { const sp = Math.hypot(c.vx, c.vy); if (sp > 7 && (c.vx * dx + c.vy * dy) / (sp * d) > 0.85) { e.st = 1; e.fleeT = 1.2; e.fx = c.x; e.fy = c.y; } }
+      if (d < 9 && d > 0.1) {
+        const sp = Math.hypot(c.vx, c.vy);
+        if (sp > 7 && (c.vx * dx + c.vy * dy) / (sp * d) > 0.85) {
+          // dive sideways out of the car's path (sometimes too late)
+          if (d < 5.5 && this.R() < 0.5) { const sd = (c.vx * dy - c.vy * dx) > 0 ? 1 : -1; moveWalker(e, -c.vy / sp * sd * 1.6, c.vx / sp * sd * 1.6, this.map); }
+          e.st = 1; e.fleeT = 1.2; e.fx = c.x; e.fy = c.y;
+        }
+      }
     }
     if (e.st === 3) { this._copChase(e, dt); return; }
     const g = this.map.pedGraph;
@@ -1050,6 +1099,10 @@ export class World {
         ai.t = null; ai.pk = null; ai.wander = null;
       }
       return;
+    }
+    if (b.kvx || b.kvy) { // shoved by a car
+      moveWalker(b, b.kvx * dt, b.kvy * dt, m); const f = Math.max(0, 1 - dt * 5); b.kvx *= f; b.kvy *= f;
+      if (Math.hypot(b.kvx, b.kvy) < 0.3) b.kvx = b.kvy = 0; else return;
     }
     // run over by AI traffic
     for (const c of this._carsNear(b.x, b.y)) {

@@ -45,7 +45,7 @@ export class Renderer {
     this.parts = [];
     this.wx = [];            // weather particles
     this.frame = 0;
-    this.flash = 0; this.shake = 0;
+    this.flash = 0; this.shake = 0; this.popups = [];
     this.groundVer = '';
     this._buildRailIndex();
     this._fogTex = this._makeFog();
@@ -209,8 +209,8 @@ export class Renderer {
 
   _paintDecal(g, d, cx, cy) {
     const ox = cx * CPX, oy = cy * CPX;
-    if (d.k === 'skid' || d.k === 'track') {
-      g.strokeStyle = d.k === 'skid' ? 'rgba(14,14,16,0.45)' : 'rgba(110,116,128,0.55)';
+    if (d.k === 'skid' || d.k === 'track' || d.k === 'btrack') {
+      g.strokeStyle = d.k === 'skid' ? 'rgba(14,14,16,0.45)' : d.k === 'btrack' ? 'rgba(120,8,10,0.6)' : 'rgba(110,116,128,0.55)';
       g.lineWidth = 1; g.beginPath();
       g.moveTo(Math.round(d.x0 * PPM - ox) + 0.5, Math.round(d.y0 * PPM - oy) + 0.5); g.lineTo(Math.round(d.x * PPM - ox) + 0.5, Math.round(d.y * PPM - oy) + 0.5); g.stroke();
     } else if (d.k === 'blood') {
@@ -269,6 +269,17 @@ export class Renderer {
 
   // ------------------------------------------------------------ particles
   spawn(p) { if (this.parts.length < 1500) this.parts.push(p); }
+  // spray of blood thrown in the car's direction of travel
+  gore(x, y, vx, vy) {
+    const sp = Math.hypot(vx, vy) || 1;
+    for (let i = 0; i < 26; i++) {
+      const k = 0.4 + Math.random() * 0.9, a = Math.atan2(vy, vx) + (Math.random() - 0.5) * 1.1;
+      this.spawn({ k: 'blood', x, y, z: 0.7, vx: Math.cos(a) * sp * k, vy: Math.sin(a) * sp * k, vz: 1 + Math.random() * 4, life: 0.7, max: 0.7 });
+    }
+    for (let i = 1; i <= 3; i++) this.addDecal({ k: 'blood', x: x + vx / sp * i * 1.6, y: y + vy / sp * i * 1.6, s: Math.random() * 1e4 | 0, r: 0.9 });
+    this.shake = Math.max(this.shake, 0.2);
+  }
+  popup(x, y, text, col) { this.popups.push({ x, y, text, col, t: 0 }); if (this.popups.length > 30) this.popups.shift(); }
   smoke(x, y, dark = false) { this.spawn({ k: 'smoke', x, y, z: 1, vx: (Math.random() - 0.5) * 0.6, vy: (Math.random() - 0.5) * 0.6, vz: 1.5, life: 2.2, max: 2.2, s: 0.5, dark }); }
   fire(x, y) { this.spawn({ k: 'fire', x: x + (Math.random() - 0.5) * 1.6, y: y + (Math.random() - 0.5) * 1.6, z: 0.5, vx: (Math.random() - 0.5), vy: (Math.random() - 0.5), vz: 2.5, life: 0.6, max: 0.6 }); }
   sparks(x, y, n = 6, col = '#ffd860') { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 3 + Math.random() * 8; this.spawn({ k: 'spark', x, y, z: 0.6, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: Math.random() * 4, life: 0.3 + Math.random() * 0.3, max: 0.6, col }); } }
@@ -332,6 +343,7 @@ export class Renderer {
     const ambLum = (amb[0] * 0.3 + amb[1] * 0.55 + amb[2] * 0.15) / 255;
     const night = clamp((0.75 - ambLum) / 0.5, 0, 1);
     this.night = night;
+    const litFrac = v.clock >= 15 && v.clock < 23 ? 0.5 : v.clock >= 23 || v.clock < 6 ? 0.14 : v.clock < 9 ? 0.35 : 0.05;
     const ambK = amb.map(c => c / 255);
     const sunUp = clamp((v.clock - 8.6) / 6.2, 0, 1); // 0..1 across daylight
     const sunStr = v.weather === 'clear' ? Math.sin(sunUp * Math.PI) : v.weather === 'cloudy' ? Math.sin(sunUp * Math.PI) * 0.4 : 0;
@@ -489,6 +501,7 @@ export class Renderer {
 
     // ---- lightmap for ground layer
     const lights = night > 0.02 || this.flash > 0;
+    const wallHits = [];
     const L = this.lctx, glow = this.gctx;
     glow.globalCompositeOperation = 'source-over'; glow.clearRect(0, 0, this.glow.width, this.glow.height);
     glow.globalCompositeOperation = 'lighter';
@@ -505,30 +518,61 @@ export class Renderer {
         for (let li2 = 0; li2 < m.lamps.length; li2++) {
           const l = m.lamps[li2];
           if (!inView(l[0], l[1], 12) || (v.knocked && v.knocked.has(li2))) continue;
-          L.globalAlpha = li; const r = 9 * S;
+          L.globalAlpha = li; const r = 11 * S;
           L.drawImage(lampG, tx(l[0]) - r, ty(l[1]) - r, r * 2, r * 2);
           if (wet) { L.globalAlpha = li * 0.5; L.drawImage(lampG, tx(l[0]) - r * 0.25, ty(l[1]), r * 0.5, r * 2.2); }
+        }
+        // warm light spilling from lit windows onto the pavement
+        const spillG = glowSprite('rgba(255,200,130,0.8)');
+        for (const b of blds) {
+          if (b.pt || b.h < 5) continue;
+          const sp = b._spill || (b._spill = this._spillPts(m, b));
+          for (const q of sp) {
+            if (q[2] > litFrac * 1.25 || !inView(q[0], q[1], 8)) continue;
+            L.globalAlpha = li * 0.55; const r = 4.5 * S;
+            L.drawImage(spillG, tx(q[0]) - r, ty(q[1]) - r, r * 2, r * 2);
+          }
         }
         // neon spill
         for (const b of blds) if (b._neon !== undefined && b._neonEdge) { const e = b._neonEdge; L.globalAlpha = li * 0.8; const r = 6 * S; L.drawImage(glowSprite(hexA(NEON[b._neon], 0.9)), tx(e[0]) - r, ty(e[1]) - r, r * 2, r * 2); }
         for (const [X, Y, col] of pickGlow) { L.globalAlpha = li * 0.7; const r = 4 * S; L.drawImage(glowSprite(hexA(col, 0.9)), X - r, Y - r, r * 2, r * 2); }
-        // cars
-        const cone = coneSprite();
+        // cars: raycast headlight beams that stop at walls (and light the wall they hit)
+        const haze = { fog: 0.32, rain: 0.2, storm: 0.24, snow: 0.18 }[v.weather] || 0.08;
+        const myCar = v.me && v.me.car ? v.me.car.id : -1;
         for (const c of v.cars) {
-          if (!inView(c.x, c.y, 30) || c.wreck) continue;
+          if (!inView(c.x, c.y, 48) || c.wreck || c.up) continue;
           const T = CAR_TYPES[c.t], ca = Math.cos(c.a), sa = Math.sin(c.a);
           if (c.lit) {
-            L.globalAlpha = li * 0.9;
-            L.save(); L.translate(tx(c.x + ca * T.len / 2), ty(c.y + sa * T.len / 2)); L.rotate(c.a);
-            L.drawImage(cone, 0, -11 * S / 2, 22 * S, 11 * S); L.restore();
-            if (wet) { L.globalAlpha = li * 0.35; const r = 3 * S; L.drawImage(glowSprite('rgba(255,240,210,0.8)'), tx(c.x + ca * (T.len / 2 + 3)) - r, ty(c.y + sa * (T.len / 2 + 3)) - r, r * 2, r * 2); }
+            const range = c.id === myCar ? 46 : 36;
+            const ox = c.x + ca * (T.len / 2 - 0.2), oy = c.y + sa * (T.len / 2 - 0.2);
+            const pts = this._beam(m, ox, oy, c.a, range, 0.5, 17, wallHits, li);
+            const X0 = tx(ox), Y0 = ty(oy), R = range * S;
+            const gr = L.createRadialGradient(X0, Y0, 0, X0, Y0, R);
+            gr.addColorStop(0, 'rgba(255,248,226,1)'); gr.addColorStop(0.25, 'rgba(255,242,212,0.75)'); gr.addColorStop(0.6, 'rgba(240,230,205,0.3)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+            L.globalAlpha = li; L.fillStyle = gr; L.beginPath(); L.moveTo(X0, Y0);
+            for (const [x, y] of pts) L.lineTo(tx(x), ty(y));
+            L.closePath(); L.fill();
+            // pool of light right in front of the bumper, and the lamps themselves in the bloom
+            L.globalAlpha = li * 0.8; const r0 = 5 * S; L.drawImage(glowSprite('rgba(255,245,220,0.9)'), tx(ox + ca * 3) - r0, ty(oy + sa * 3) - r0, r0 * 2, r0 * 2);
+            glow.globalAlpha = haze * li; glow.fillStyle = gr; glow.save(); glow.scale(0.5, 0.5); glow.beginPath(); glow.moveTo(X0, Y0);
+            for (const [x, y] of pts) glow.lineTo(tx(x), ty(y));
+            glow.closePath(); glow.fill(); glow.restore();
+            for (const sd of [-1, 1]) {
+              const hx2 = tx(ox - sa * sd * T.wid * 0.36) / 2, hy2 = ty(oy + ca * sd * T.wid * 0.36) / 2, r = 2.2 * S / 2;
+              glow.globalAlpha = 0.9 * li; glow.drawImage(glowSprite('rgba(255,250,235,1)'), hx2 - r, hy2 - r, r * 2, r * 2);
+            }
+            if (wet) { L.globalAlpha = li * 0.45; const r = 4 * S; L.drawImage(glowSprite('rgba(255,240,210,0.8)'), tx(c.x + ca * (T.len / 2 + 4)) - r, ty(c.y + sa * (T.len / 2 + 4)) - r, r * 2, r * 2); }
           }
-          L.globalAlpha = li * (c.brake ? 0.9 : 0.45); const rr = (c.brake ? 2.6 : 1.6) * S;
+          L.globalAlpha = li * (c.brake ? 0.95 : 0.5); const rr = (c.brake ? 3.4 : 2) * S;
           L.drawImage(glowSprite('rgba(255,40,30,0.9)'), tx(c.x - ca * T.len / 2) - rr, ty(c.y - sa * T.len / 2) - rr, rr * 2, rr * 2);
+          glow.globalAlpha = li * (c.brake ? 0.9 : 0.45); const gr2 = (c.brake ? 2.4 : 1.4) * S / 2;
+          glow.drawImage(glowSprite('rgba(255,30,30,1)'), tx(c.x - ca * T.len / 2) / 2 - gr2, ty(c.y - sa * T.len / 2) / 2 - gr2, gr2 * 2, gr2 * 2);
           if (c.siren) {
             const ph = (v.time * 4 + c.id) % 2 < 1;
-            const r = 11 * S; L.globalAlpha = 0.9;
+            const r = 15 * S; L.globalAlpha = 0.95;
             L.drawImage(glowSprite(ph ? 'rgba(255,30,40,0.9)' : 'rgba(40,80,255,0.9)'), tx(c.x) - r, ty(c.y) - r, r * 2, r * 2);
+            const g3 = 6 * S / 2; glow.globalAlpha = 0.8;
+            glow.drawImage(glowSprite(ph ? 'rgba(255,40,50,1)' : 'rgba(60,100,255,1)'), tx(c.x) / 2 - g3, ty(c.y) / 2 - g3, g3 * 2, g3 * 2);
           }
         }
         for (const p of this.parts) {
@@ -585,12 +629,24 @@ export class Renderer {
     for (const t of m.trees) if (inView(t[0], t[1], 30)) tall.push([6.5, 1, t]);
     for (let i = 0; i < m.lamps.length; i++) { const l = m.lamps[i]; if (inView(l[0], l[1], 12) && !(v.knocked && v.knocked.has(i))) tall.push([6, 2, l]); }
     tall.sort((a, b) => a[0] - b[0]);
-    const litFrac = v.clock >= 15 && v.clock < 23 ? 0.5 : v.clock >= 23 || v.clock < 6 ? 0.14 : v.clock < 9 ? 0.35 : 0.05;
     const ctxs = { ctx, glow, tx, ty, S, Hc, camX, camY, ambK, night, lights, litFrac, snow: v.snow, time: v.time };
     for (const [h, kind, o] of tall) {
       if (kind === 0) this._drawBuilding(o, h, ctxs);
       else if (kind === 1) this._drawTree(o, ctxs);
       else this._drawLamp(o, ctxs);
+    }
+    // headlights splashing on walls (drawn over the buildings so the facades catch the light)
+    if (wallHits.length) {
+      ctx.globalCompositeOperation = 'lighter';
+      const wg = glowSprite('rgba(255,236,200,0.9)');
+      const kz = Hc / (Hc - 2); // light the wall ~2 m up
+      for (const [x, y, k, dx, dy] of wallHits) {
+        if (dx * (x - camX) + dy * (y - camY) > 0) continue; // wall faces away from the camera: hidden under its roof
+        const X = (x - camX) * S * kz + W / 2, Y = (y - camY) * S * kz + H / 2;
+        const r = (1.4 + k * 1.6) * S; ctx.globalAlpha = 0.2 * k; ctx.drawImage(wg, X - r, Y - r, r * 2, r * 2);
+        glow.globalAlpha = 0.2 * k; glow.drawImage(wg, X / 2 - r / 2, Y / 2 - r / 2, r, r);
+      }
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; glow.globalAlpha = 1;
     }
     // smoke above everything at roof level for burning cars
     for (const c of v.cars) if ((c.burning || c.smoking) && inView(c.x, c.y, 20) && Math.random() < (c.burning ? 0.9 : 0.25)) { this.smoke(c.x, c.y, c.burning); if (c.burning && Math.random() < 0.7) this.fire(c.x, c.y); }
@@ -630,8 +686,12 @@ export class Renderer {
       gb.clearRect(0, 0, this.glowB.width, this.glowB.height);
       gb.filter = 'blur(3px)'; gb.drawImage(this.glow, 0, 0); gb.filter = 'none';
       sc.imageSmoothingEnabled = true; sc.globalCompositeOperation = 'lighter';
-      sc.globalAlpha = 0.9; sc.drawImage(this.glowB, 0, 0, W * this.scale, H * this.scale);
-      sc.globalAlpha = 0.5; sc.drawImage(this.glow, 0, 0, W * this.scale, H * this.scale);
+      sc.globalAlpha = 0.95; sc.drawImage(this.glowB, 0, 0, W * this.scale, H * this.scale);
+      sc.globalAlpha = 0.55; sc.drawImage(this.glow, 0, 0, W * this.scale, H * this.scale);
+      // wide soft halo: a second, much blurrier pass
+      gb.clearRect(0, 0, this.glowB.width, this.glowB.height);
+      gb.filter = 'blur(10px)'; gb.drawImage(this.glow, 0, 0); gb.filter = 'none';
+      sc.globalAlpha = 0.45 + 0.35 * night; sc.drawImage(this.glowB, 0, 0, W * this.scale, H * this.scale);
       sc.globalAlpha = 1; sc.globalCompositeOperation = 'source-over';
     }
     // shop signs at screen res
@@ -645,6 +705,16 @@ export class Renderer {
       sc.fillStyle = '#fff'; sc.fillText(`${SHOP_LABEL[sh.sells]} · $${sh.price}`, X, Y + 13 * this.dpr);
       sc.font = `${Math.round(9 * this.dpr)}px "Press Start 2P", monospace`;
     }
+    // floating cash / bonus popups
+    sc.font = `${Math.round(10 * this.dpr)}px "Press Start 2P", monospace`; sc.textAlign = 'center';
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const q = this.popups[i]; q.t += dt;
+      if (q.t > 1.4) { this.popups.splice(i, 1); continue; }
+      const X = tx(q.x) * this.scale, Y = (ty(q.y) - 6 - q.t * 22) * this.scale;
+      sc.globalAlpha = Math.min(1, 2.5 * (1.4 - q.t));
+      sc.fillStyle = '#000'; sc.fillText(q.text, X + 2, Y + 2); sc.fillStyle = q.col; sc.fillText(q.text, X, Y);
+    }
+    sc.globalAlpha = 1;
     // name labels at screen res
     sc.font = `${Math.round(11 * this.dpr)}px "Press Start 2P", monospace`; sc.textAlign = 'center';
     for (const p of v.players) {
@@ -656,6 +726,47 @@ export class Renderer {
 
   worldToScreen(x, y) { const c = this.cam; return [((x - c.x) * c.S + this.W / 2) * this.scale / this.dpr, ((y - c.y) * c.S + this.H / 2) * this.scale / this.dpr]; }
   screenToWorld(sx, sy) { const c = this.cam; return [(sx * this.dpr / this.scale - this.W / 2) / c.S + c.x, (sy * this.dpr / this.scale - this.H / 2) / c.S + c.y]; }
+
+  // Points just outside a building's walls (every ~9 m) where window light falls on the ground,
+  // each with a stable random value compared against the share of lit windows.
+  _spillPts(m, b) {
+    const out = [];
+    for (const r of b.r.slice(0, 1)) {
+      const n = r.length / 2;
+      for (let i = 0; i < n; i++) {
+        const ax = r[i * 2], ay = r[i * 2 + 1], bx = r[((i + 1) % n) * 2], by = r[((i + 1) % n) * 2 + 1];
+        const L = Math.hypot(bx - ax, by - ay); if (L < 4) continue;
+        let nx = (by - ay) / L, ny = -(bx - ax) / L;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2;
+        if (m.solid(mx + nx * 1.5, my + ny * 1.5)) { nx = -nx; ny = -ny; }
+        if (m.solid(mx + nx * 1.5, my + ny * 1.5)) continue;
+        const k = Math.max(1, Math.round(L / 9));
+        for (let j = 0; j < k; j++) {
+          const t = (j + 0.5) / k, x = ax + (bx - ax) * t + nx * 2.2, y = ay + (by - ay) * t + ny * 2.2;
+          out.push([x, y, hash2(x * 3.1 | 0, y * 2.7 | 0)]);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Fan of rays from a headlight through the material grid; returns the beam outline (world
+  // coords) and records where rays hit building walls.
+  _beam(m, ox, oy, a, range, spread, n, hits, li) {
+    const pts = [], g = m.grid, W = m.w, H = m.h, inv = 1 / m.cell, B = MAT.BUILDING;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1), ang = a - spread + spread * 2 * t, dx = Math.cos(ang), dy = Math.sin(ang);
+      const r = range * (0.72 + 0.28 * Math.sin(t * Math.PI)); // rounded beam end
+      let d = 0.6, hit = false;
+      for (; d < r; d += 0.6) {
+        const cx = ((ox + dx * d) * inv) | 0, cy = ((oy + dy * d) * inv) | 0;
+        if (cx < 0 || cy < 0 || cx >= W || cy >= H || g[cy * W + cx] === B) { hit = true; break; }
+      }
+      pts.push([ox + dx * d, oy + dy * d]);
+      if (hit && i % 2 === 0 && li > 0.05) hits.push([ox + dx * d, oy + dy * d, li * (1 - d / range) * (0.6 + 0.4 * Math.sin(t * Math.PI)), dx, dy]);
+    }
+    return pts;
+  }
 
   _drawCar(c, tx, ty, S) {
     const ctx = this.ctx, roll = c.roll || 0;
@@ -680,7 +791,7 @@ export class Renderer {
 
   _drawPed(e, tx, ty) {
     const ctx = this.ctx, X = Math.round(tx(e.x)), Y = Math.round(ty(e.y));
-    const frame = e.st === 2 ? 3 : e.anim ? 1 + ((e.anim >> 2) & 1) : 0;
+    const frame = e.st === 2 || e.st === 4 ? 3 : e.anim ? 1 + ((e.anim >> 2) & 1) : 0;
     const sp = pedSprite(e.skin, frame, e.shirt);
     ctx.save(); ctx.translate(X, Y); ctx.rotate(e.a);
     if (e.st !== 2) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3, -2, 7, 6); }
@@ -708,7 +819,7 @@ export class Renderer {
     ctx.beginPath(); ctx.moveTo(Math.round(bx) + 0.5, Math.round(by) + 0.5); ctx.lineTo(Math.round(X) + 0.5, Math.round(Y) + 0.5); ctx.stroke();
     if (o.lights) {
       ctx.fillStyle = '#ffd9a0'; ctx.fillRect(Math.round(X) - 1, Math.round(Y) - 1, 2, 2);
-      glow.globalAlpha = o.night; glow.fillStyle = '#ffb860'; glow.fillRect(X / 2 - 1, Y / 2 - 1, 2, 2); glow.globalAlpha = 1;
+      glow.globalAlpha = o.night * 0.9; const r = 3.2; glow.drawImage(glowSprite('rgba(255,190,110,1)'), X / 2 - r, Y / 2 - r, r * 2, r * 2); glow.globalAlpha = 1;
     } else { ctx.fillStyle = '#5a5e66'; ctx.fillRect(Math.round(X) - 1, Math.round(Y) - 1, 2, 2); }
   }
 
@@ -887,7 +998,7 @@ export class Renderer {
     ctx.fillStyle = `rgb(${sky[0] * g0 * wk[0] | 0},${sky[1] * g0 * wk[1] | 0},${sky[2] * g0 * wk[2] | 0})`; ctx.fill(dark);
     if (nl) {
       ctx.fillStyle = glass ? '#a9d2f0' : '#ffe2a8'; ctx.fill(lit);
-      glow.save(); glow.scale(0.5, 0.5); glow.globalAlpha = 0.55 * night; glow.fillStyle = glass ? '#9cc8ff' : '#ffcc80'; glow.fill(lit); glow.restore();
+      glow.save(); glow.scale(0.5, 0.5); glow.globalAlpha = 0.8 * night; glow.fillStyle = glass ? '#9cc8ff' : '#ffcc80'; glow.fill(lit); glow.restore();
     }
   }
 

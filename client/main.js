@@ -25,7 +25,7 @@ class Game {
       ammo: startAmmo(), w: W.pistol, armor: 0 };
     this.pickups = []; this.projs = []; this.fireZones = []; this.pendingPick = new Map();
     this.fragLimit = 10; this.flameHitT = 0; this.flameSendT = 0; this.winT = 0;
-    this.knocked = new Map(); this.mines = []; this.oils = []; this.shopNear = null; this.shopT = 0; this.shopDone = -1; this.cwT = 0;
+    this.knocked = new Map(); this.mines = []; this.oils = []; this.shopNear = null; this.shopT = 0; this.shopDone = -1; this.bumped = new Map(); this.combo = { n: 0, t: -9 }; this.cwT = 0;
     this.snaps = []; this.offset = null;
     this.roster = new Map();
     this.cam = { x: this.me.x, y: this.me.y, z: 1 };
@@ -95,6 +95,7 @@ class Game {
       case 'enterFail': this.pendingEnter = false; break;
       case 'ejected': this._leaveCar(false); this.toast('You got jacked!', 2.5); break;
       case 'dmg': this._damage(m.amount, m.by, m.car); break;
+      case 'shove': if (!me.car) { me.kvx = m.vx; me.kvy = m.vy; this.audio.crash(0.6); this.renderer.shake = Math.max(this.renderer.shake, 0.4); } break;
       case 'busted': {
         if (me.car) this._leaveCar(false);
         me.dead = true; me.deadT = 3.5; this.bigText('BUSTED', '#4a8bff'); break;
@@ -149,6 +150,7 @@ class Game {
       }
       case 'oil': R.addDecal({ k: 'oil', x: e.x, y: e.y, s: Math.random() * 1e4 | 0 }); break;
       case 'shop': R.sparks(e.x, e.y, 16, '#fff'); break;
+      case 'bump': if (d < 60) { A.thud(vol); if (!this.killed.has(e.id)) R.blood(e.x, e.y, 3); } break;
       case 'splat': case 'shot_ped': case 'burn':
         if (!this.killed.has(e.id)) { R.blood(e.x, e.y, e.k === 'splat' ? 16 : 8); A.splat(vol); } break;
       case 'explode': {
@@ -268,7 +270,8 @@ class Game {
       const st = this.killed.has(id) ? 2 : eb[4];
       const x = lerp(ea[1], eb[1], f), y = lerp(ea[2], eb[2], f);
       const mv = Math.hypot(eb[1] - ea[1], eb[2] - ea[2]);
-      peds.push({ id, x, y, a: ea[3] + angDiff(ea[3], eb[3]) * f, st, skin: eb[5], anim: mv > 0.01 && st !== 2 ? (this.time * (st === 1 || st === 3 ? 22 : 12)) | 0 : 0 });
+      peds.push({ id, x, y, a: ea[3] + angDiff(ea[3], eb[3]) * f, st, skin: eb[5], anim: mv > 0.01 && st !== 2 && st !== 4 ? (this.time * (st === 1 || st === 3 ? 22 : 12)) | 0 : 0 });
+      if (st === 2 && mv > 0.12 && Math.random() < 0.35) this.renderer.addDecal({ k: 'blood', x, y, s: Math.random() * 1e4 | 0, r: 0.5 }); // body sliding: smear
     }
     const players = [];
     for (const [id, pb] of b.pl) {
@@ -380,6 +383,11 @@ class Game {
     let my = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
     const ap = this.auto ? this.pilot.walk(dt, cars, peds, players) : null;
     if (ap) { mx = ap.mx; my = ap.my; }
+    if (me.kvx || me.kvy) { // thrown by a car
+      moveWalker(me, me.kvx * dt, me.kvy * dt, map); const fk = Math.max(0, 1 - dt * 5); me.kvx *= fk; me.kvy *= fk;
+      if (Math.hypot(me.kvx, me.kvy) < 0.3) me.kvx = me.kvy = 0;
+      if (me.kvx) { mx = 0; my = 0; }
+    }
     const l = Math.hypot(mx, my);
     const inWater = map.water(me.x, me.y);
     const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 7 : 4.2;
@@ -655,7 +663,8 @@ class Game {
     if (shNear && shNear !== this.shopNear) this.toast(`${shNear.name}: ${SHOP_LABEL[shNear.sells]} $${shNear.price}. Stop on the glowing pad`, 4);
     this.shopNear = shNear;
     // tyre marks
-    if (skid && sp > 3) this._tyreMarks(c, 'skid');
+    if (c.bloodT > 0) { c.bloodT -= dt; if (sp > 1) this._tyreMarks(c, 'btrack'); }
+    else if (skid && sp > 3) this._tyreMarks(c, 'skid');
     else if (this.snow > 0.3 && sp > 1) this._tyreMarks(c, 'track');
     else this.tracks.delete(c.id);
     this.audio.skid(skid && sp > 4);
@@ -664,17 +673,25 @@ class Game {
     if (!c.water) c._splashed = false;
     if (c.sunk) { this.toast('Your car sank in the water!', 2.5); this._leaveCar(true); return; }
     // run over peds / players
-    if (sp > 3.5) {
+    if (sp > 2.2) {
       for (const e of peds) {
         if (e.st === 2 || this.killed.has(e.id) || Math.abs(e.x - c.x) > 7 || Math.abs(e.y - c.y) > 7) continue;
-        if (circleVsCar(e.x, e.y, 0.35, c)) {
-          this.killed.add(e.id); R.blood(e.x, e.y, 18); this.audio.splat(1);
-          this.link.send({ type: 'hit', k: 'ped', id: e.id, how: 'car', dmg: 200 });
+        if (!circleVsCar(e.x, e.y, 0.35, c) || this.bumped.get(e.id) > this.time) continue;
+        this.bumped.set(e.id, this.time + 1.2);
+        const vx = +c.vx.toFixed(2), vy = +c.vy.toFixed(2);
+        if (sp > 6 || e.st === 4) { // splat: the body is thrown down the street
+          this.killed.add(e.id); R.blood(e.x, e.y, 22); R.gore(e.x, e.y, c.vx, c.vy); this.audio.splat(1); this.audio.thud(1);
+          this.link.send({ type: 'hit', k: 'ped', id: e.id, how: 'car', dmg: 200, vx, vy });
+          c.bloodT = 3.5; this.renderer.shake = Math.max(this.renderer.shake, 0.25);
+          this._splatCombo(e.x, e.y);
+        } else { // bumped over: they get back up and run
+          R.blood(e.x, e.y, 3); this.audio.thud(0.8);
+          this.link.send({ type: 'hit', k: 'ped', id: e.id, how: 'car', dmg: 25, vx, vy });
         }
       }
       for (const p of players) {
         if (p.dead || p.car >= 0) continue;
-        if (circleVsCar(p.x, p.y, 0.35, c) && !(p._hitT > this.time)) { p._hitT = this.time + 1; this.link.send({ type: 'hit', k: 'player', id: p.id, dmg: sp * 5 }); }
+        if (circleVsCar(p.x, p.y, 0.35, c) && !(p._hitT > this.time)) { p._hitT = this.time + 1; R.blood(p.x, p.y, 8); this.audio.thud(1); this.link.send({ type: 'hit', k: 'player', id: p.id, how: 'car', dmg: sp * 5, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) }); }
       }
     }
     // fire / explosion
@@ -745,10 +762,22 @@ class Game {
     const prev = this.tracks.get(c.id);
     if (prev && prev.k === kind) {
       const d = Math.hypot(w[0][0] - prev.w[0][0], w[0][1] - prev.w[0][1]);
-      if (d < (kind === 'skid' ? 0.35 : 0.9)) return;
+      if (d < (kind === 'track' ? 0.9 : 0.35)) return;
       if (d < 4) for (let i = 0; i < 2; i++) this.renderer.addDecal({ k: kind, x0: prev.w[i][0], y0: prev.w[i][1], x: w[i][0], y: w[i][1], r: 1 });
     }
     this.tracks.set(c.id, { k: kind, w });
+  }
+
+  // GTA-style splat combos and cash popups
+  _splatCombo(x, y) {
+    const cb = this.combo;
+    cb.n = this.time - cb.t < 3 ? cb.n + 1 : 1; cb.t = this.time;
+    this.renderer.popup(x, y, '+$10', '#7dff6a');
+    const names = [null, null, 'DOUBLE SPLAT!', 'TRIPLE SPLAT!', 'MULTI SPLAT!', 'CARNAGE!!', 'MASSACRE!!!'];
+    if (cb.n >= 2) {
+      const bonus = (cb.n - 1) * 50; this.bigText(names[Math.min(cb.n, names.length - 1)], '#ff4040');
+      this.renderer.popup(x, y - 2, `BONUS +$${bonus}`, '#ffd23a'); this.link.send({ type: 'bonus', n: cb.n });
+    }
   }
 
   _leaveCar(send, blownUp = false) {

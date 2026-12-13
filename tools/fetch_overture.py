@@ -2,10 +2,14 @@
 import pyarrow.fs as fs, pyarrow.parquet as pq, pyarrow as pa, sys, json
 from concurrent.futures import ThreadPoolExecutor
 REL = 'overturemaps-us-west-2/release/2026-11-18.0'
-BBOX = (16.526, 59.600, 16.570, 59.6205)  # xmin ymin xmax ymax  - Västerås centrum
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+from geo import BBOX  # xmin ymin xmax ymax
 THEMES = {'building': 'theme=buildings/type=building', 'segment': 'theme=transportation/type=segment',
           'land_use': 'theme=base/type=land_use', 'water': 'theme=base/type=water', 'land': 'theme=base/type=land',
-          'place': 'theme=places/type=place', 'building_part': 'theme=buildings/type=building_part'}
+          'place': 'theme=places/type=place', 'building_part': 'theme=buildings/type=building_part',
+          'division': 'theme=divisions/type=division', 'address': 'theme=addresses/type=address'}
+import os
+if os.environ.get('BBOX'): BBOX = tuple(map(float, os.environ['BBOX'].split(',')))
 s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')
 out = sys.argv[1]
 

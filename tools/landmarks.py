@@ -13,9 +13,7 @@ from shapely import affinity
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 
 RAW, OUT = sys.argv[1], sys.argv[2]
-BBOX = (16.526, 59.600, 16.570, 59.6205)
-LAT0 = (BBOX[1] + BBOX[3]) / 2
-MX = 111320 * math.cos(math.radians(LAT0)); MY = 110574
+from geo import BBOX, MX, MY, proj
 def P(g):
     import numpy as np
     return shapely.transform(g, lambda a: np.column_stack(((a[:, 0] - BBOX[0]) * MX, (BBOX[3] - a[:, 1]) * MY)))
@@ -113,10 +111,14 @@ for b in B:
     if b.get('lm'):
         g = poly(b); c = g.centroid
         spots.append((b['lm'], round(c.x, 1), round(c.y, 1)))
-extra = [('Svartån · Fiskartorget', 1111, 1395), ('Djäkneberget', 400, 1000), ('Kyrkbacken', 766, 745),
-         ('Centralstationen', 1447, 1415), ('Mälartorget', 1543, 1811), ('Lillåudden', 1850, 1890),
-         ('Vasaparken', 1242, 1431), ('Mälardalens universitet', 862, 260)]
-for n, x, y in extra: spots.append((n, x, y))
+extra = [('Svartån · Fiskartorget', 16.54573, 59.60788), ('Djäkneberget', 16.5331, 59.61146), ('Kyrkbacken', 16.5396, 59.61376),
+         ('Centralstationen', 16.55169, 59.6077), ('Mälartorget', 16.5534, 59.60412), ('Lillåudden', 16.55885, 59.60341),
+         ('Vasaparken', 16.54805, 59.60756), ('Mälardalens universitet', 16.54131, 59.61815),
+         ('Gideonsberg', 16.5562, 59.6236), ('Kopparlunden', 16.5577, 59.6156),
+         ('Ramströms · Brandthovdagatan', 16.6040, 59.6158), ('Hälla', 16.6105, 59.6128), ('Östermalm', 16.5517, 59.6125)]
+for n, lon, lat in extra:
+    x, y = proj(lon, lat)
+    if 0 < x < m['meta']['widthM'] and 0 < y < m['meta']['heightM']: spots.append((n, round(x, 1), round(y, 1)))
 seen = set(); m['landmarks'] = []
 for n, x, y in spots:
     if n in seen: continue

@@ -19,12 +19,17 @@ export class GameMap {
     this.pedGraph = prepGraph(json.pedGraph);
     this.spawn = json.meta.spawn;
     this.roadClasses = json.meta.roadClasses;
+    const bb = json.meta.bbox; this._bb = bb;
+    this._mx = 111320 * Math.cos((bb[1] + bb[3]) / 2 * Math.PI / 180);
     this.landmarks = (json.landmarks || []).map(([n, x, y]) => ({ n, x, y }));
     this._indexRoads();
     this._indexBuildings();
     this.props = makeProps(this);
     this.shops = placeShops(this);
   }
+
+  // lon/lat → map metres (same projection as tools/geo.py)
+  proj(lon, lat) { return [(lon - this._bb[0]) * this._mx, (this._bb[3] - lat) * 110574]; }
 
   mat(x, y) {
     const cx = (x / this.cell) | 0, cy = (y / this.cell) | 0;
@@ -180,25 +185,32 @@ export function astar(g, a, b, maxIter = 20000) {
 }
 
 export async function loadMapBrowser(base = '../data/', onProgress) {
-  const json = fetch(base + 'map.json').then(r => r.json());
-  // The material grid ships as a PNG with 3 cells packed per RGB pixel (lossless).
-  const res = await fetch(base + 'map.png');
-  const blob = await res.blob();
-  const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
-  const g = cv.getContext('2d', { willReadFrequently: true });
-  g.drawImage(bmp, 0, 0);
-  const j = await json;
-  const W = j.meta.w, H = j.meta.h, grid = new Uint8Array(W * H);
-  const rows = 256;
-  for (let y0 = 0; y0 < H; y0 += rows) {
-    const h = Math.min(rows, H - y0);
-    const px = g.getImageData(0, y0, bmp.width, h).data;
-    for (let y = 0; y < h; y++) {
-      const o = (y0 + y) * W, s = y * bmp.width * 4;
-      for (let x = 0; x < W; x++) { const p = x / 3 | 0; grid[o + x] = px[s + p * 4 + (x - p * 3)]; }
+  const j = await fetch(base + 'map.json').then(r => r.json());
+  // The material grid ships as PNG strips with 3 cells packed per RGB pixel (lossless).
+  const W = j.meta.w, H = j.meta.h, S = j.meta.strip || H, grid = new Uint8Array(W * H);
+  const n = Math.ceil(H / S);
+  const blobs = [];
+  for (let i = 0; i < n; i++) blobs.push(fetch(base + (j.meta.strip ? `map-${i}.png` : 'map.png')).then(r => r.blob()));
+  let done = 0;
+  for (let i = 0; i < n; i++) {
+    const bmp = await createImageBitmap(await blobs[i], { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    const BW = bmp.width, BH = bmp.height;
+    g.drawImage(bmp, 0, 0); bmp.close && bmp.close();
+    const rows = 256;
+    for (let y0 = 0; y0 < BH; y0 += rows) {
+      const h = Math.min(rows, BH - y0);
+      const px = g.getImageData(0, y0, BW, h).data;
+      for (let y = 0; y < h; y++) {
+        const o = (i * S + y0 + y) * W, s = y * BW * 4;
+        if (i * S + y0 + y >= H) break;
+        for (let x = 0; x < W; x++) { const p = x / 3 | 0; grid[o + x] = px[s + p * 4 + (x - p * 3)]; }
+      }
+      done += h;
+      if (onProgress) onProgress(done / H);
     }
-    if (onProgress) onProgress(y0 / H);
+    cv.width = cv.height = 1; // free the canvas memory before the next strip
   }
   return new GameMap(j, grid);
 }
