@@ -123,10 +123,9 @@ segs = read('segment')
 rails = [s for s in segs if s['subtype'] == 'rail']
 roads = [s for s in segs if s['subtype'] == 'road' and s['class'] in ROADW]
 
-for s in rails:
-    draw_line(list(s['geom'].coords), 3.2, M['RAIL'])
 
 def oneway(s):
+    s = s.get('seg', s)
     ar = s.get('access_restrictions') or []
     for a in ar:
         w = a.get('when') or {}
@@ -152,6 +151,61 @@ def is_tunnel(s):
     return False
 
 roads = [s for s in roads if not is_tunnel(s)]
+
+# ---- bridges: cut each segment into ground pieces and elevated (bridge) pieces using the
+# Overture road_flags/rail_flags is_bridge ranges and positive level_rules. Bridge pieces are not
+# painted into the ground grid; they become decks the game draws and drives on at height.
+from shapely.ops import substring
+def bridge_ranges(s):
+    rs = []
+    for f in (s.get('road_flags') or []) + (s.get('rail_flags') or []):
+        if 'is_bridge' in (f.get('values') or []):
+            b = f.get('between') or [0, 1]; rs.append([b[0], b[1], 1])
+    for l in s.get('level_rules') or []:
+        v = l.get('value') or 0
+        if v > 0:
+            b = l.get('between') or [0, 1]
+            for r in rs:
+                if r[0] < b[1] and b[0] < r[1]: r[2] = max(r[2], v)
+            if not any(r[0] < b[1] and b[0] < r[1] for r in rs): rs.append([b[0], b[1], v])
+    rs.sort()
+    out = []
+    for r in rs:
+        if out and r[0] <= out[-1][1] + 1e-6: out[-1][1] = max(out[-1][1], r[1]); out[-1][2] = max(out[-1][2], r[2])
+        else: out.append(list(r))
+    return out
+
+EXT = 28  # metres of approach ramp (embankment) taken from the road on each side of a bridge
+def split_pieces(s):
+    g = s['geom']; L = g.length; rs = bridge_ranges(s)
+    if not rs or L < 1: return [(g, 0, (0, 0))]
+    # widen each bridge range by the approach ramps, never past the neighbouring bridge or the segment end
+    ws = []
+    for i, (a, b, lv) in enumerate(rs):
+        lo = rs[i - 1][1] if i else 0.0; hi = rs[i + 1][0] if i + 1 < len(rs) else 1.0
+        ea = min((a - lo) * L / (2 if i else 1), EXT); eb = min((hi - b) * L / (2 if i + 1 < len(rs) else 1), EXT)
+        ws.append([a - ea / L, b + eb / L, lv, ea, eb])
+    out = []; t = 0.0
+    for a, b, lv, ea, eb in ws:
+        if a * L - t * L > 0.5: out.append((substring(g, t, a, normalized=True), 0, (0, 0)))
+        if (b - a) * L > 0.5: out.append((substring(g, max(a, t), b, normalized=True), lv, (ea, eb)))
+        t = b
+    if (1 - t) * L > 0.5: out.append((substring(g, t, 1, normalized=True), 0, (0, 0)))
+    return [(pg, lv, ex) for pg, lv, ex in out if pg.geom_type == 'LineString' and len(pg.coords) > 1]
+
+def piece_rows(rows):
+    res = []
+    for s in rows:
+        for pg, lv, ex in split_pieces(s):
+            r = dict(s); r['geom'] = pg; r['lv'] = lv; r['seg'] = s; r['ext'] = ex; res.append(r)
+    return res
+
+all_roads = piece_rows(roads)
+all_rails = piece_rows(rails)
+roads = [r for r in all_roads if not r['lv']]          # ground pieces: rasterised as before
+rails = [r for r in all_rails if not r['lv']]
+for s in rails:
+    draw_line(list(s['geom'].coords), 3.2, M['RAIL'])
 # sidewalks + curbs under main roads
 for s in roads:
     if s['class'] in SIDEWALKED:
@@ -324,8 +378,8 @@ def build_graph(segs_, classes, want_oneway):
     A = [[[remap[b], w] for b, w in adj[o].items() if b in remap] for o in keep]
     return {'nodes': [v for n in N for v in n], 'adj': A}
 
-car_graph = build_graph(roads, CAR - {'service', 'motorway'}, True)
-ped_graph = build_graph(roads, set(ROADW) - {'motorway', 'service', 'steps'}, False)
+car_graph = build_graph(all_roads, CAR - {'service', 'motorway'}, True)
+ped_graph = build_graph(all_roads, set(ROADW) - {'motorway', 'service', 'steps'}, False)
 print('car graph', len(car_graph['adj']), 'ped graph', len(ped_graph['adj']))
 
 # ---------------- street lamps ----------------
@@ -346,13 +400,110 @@ for s in roads:
         d += spacing; side = -side
 print('lamps', len(lamps))
 
+# ---------------- bridge decks ----------------
+# Each bridge piece becomes a deck polyline with a height per vertex. Ends that join the ground ramp
+# down to 0 m; ends that continue into another bridge piece stay up. Height: ~6.5 m per level where a
+# road or railway passes underneath, otherwise ~4 m (rivers, paths), lower for tiny spans.
+under_geoms = [r['geom'] for r in roads if r['class'] in CAR] + [r['geom'] for r in rails]
+under_tree = shapely.STRtree(under_geoms)
+FOOTC = {'footway', 'path', 'steps', 'cycleway', 'pedestrian', 'track', 'bridleway'}
+bpieces = [r for r in all_roads if r['lv']] + [dict(r, **{'class': '_rail'}) for r in all_rails if r['lv']]
+endk = lambda p: (round(p[0] * 2), round(p[1] * 2))
+ends = collections.Counter()
+for r in bpieces:
+    cs = r['geom'].coords; ends[(endk(cs[0]), r['class'] == '_rail')] += 1; ends[(endk(cs[-1]), r['class'] == '_rail')] += 1
+decks = []
+for r in bpieces:
+    g = r['geom']; L = g.length
+    rail = r['class'] == '_rail'
+    if not g.intersects(clip): continue
+    cs = list(g.coords)
+    a0 = ends[(endk(cs[0]), rail)] == 1; a1 = ends[(endk(cs[-1]), rail)] == 1  # anchored on the ground?
+    over = any(g.crosses(under_geoms[i]) for i in under_tree.query(g))
+    lv = r['lv']; ea, eb = r['ext']
+    H = (6.5 if over else 4.0) * lv
+    core = max(1.0, L - ea - eb)
+    span = core if (a0 and a1) else core * 2
+    if not over: H = min(H, max(1.2, (span + ea + eb) * 0.12))
+    Rin = min(14.0, 0.3 * span)
+    R0 = max(ea, Rin, H / 0.3); R1 = max(eb, Rin, H / 0.3)  # keep ramps at or below a 30 % grade
+    if a0 and a1 and R0 + R1 > L: f = L / (R0 + R1); R0 *= f; R1 *= f
+    n = max(1, int(math.ceil(L / 4)))
+    pts, zs = [], []
+    for i in range(n + 1):
+        d = L * i / n; q = g.interpolate(d)
+        z = H
+        if a0: z = min(z, H * d / R0)
+        if a1: z = min(z, H * (L - d) / R1)
+        pts += [round(q.x, 2), round(q.y, 2)]; zs.append(round(z, 2))
+    if rail: hw, sw, k = 2.4, 0, 2
+    else:
+        c = r['class']; hw = ROADW[c] / 2
+        sw = 2.2 if c in SIDEWALKED else 0
+        k = 1 if c in FOOTC else 0
+    dk = {'p': pts, 'z': zs, 'w': hw, 's': sw, 'k': k}
+    if not rail:
+        dk['c'] = r['class']
+        nm = (r['names'] or {}).get('primary') if r.get('names') else None
+        if nm: dk['n'] = nm
+    decks.append(dk)
+print('decks', len(decks), 'over roads/rails', sum(1 for d in decks if max(d['z']) >= 6))
+
+# ---------------- terrain (Copernicus GLO-30) ----------------
+# The DEM is a surface model (it includes roofs and tree tops), so take a low percentile over ~120 m
+# to find the ground, pin water to the lake level, then smooth. Resampled to an 8 m grid, 0.25 m steps.
+ECELL = 8
+elev = None
+try:
+    import numpy as np
+    dem = np.load(f'{RAW}/dem.npy'); dj = json.load(open(f'{RAW}/dem.json'))
+    from numpy.lib.stride_tricks import sliding_window_view as swv
+    def blur(a, sg):
+        r = int(sg * 3); x = np.arange(-r, r + 1); kk = np.exp(-x * x / (2 * sg * sg)); kk /= kk.sum()
+        a = np.pad(a, r, mode='edge')
+        a = np.apply_along_axis(lambda v: np.convolve(v, kk, 'valid'), 0, a)
+        return np.apply_along_axis(lambda v: np.convolve(v, kk, 'valid'), 1, a)
+    pad = np.pad(dem, 2, mode='edge')
+    ground = np.percentile(swv(pad, (5, 5)), 20, axis=(2, 3)).astype(np.float32)
+    EW, EH = int(math.ceil(WIDTH_M / ECELL)) + 1, int(math.ceil(HEIGHT_M / ECELL)) + 1
+    xs = np.arange(EW) * ECELL; ys = np.arange(EH) * ECELL
+    lon = BBOX[0] + xs / MX; lat = BBOX[3] - ys / MY
+    fi = (lon - dj['lon0']) / dj['dlon'] - 0.5; fj = (lat - dj['lat0']) / dj['dlat'] - 0.5
+    FI, FJ = np.meshgrid(fi, fj)
+    i0 = np.clip(np.floor(FI).astype(int), 0, dem.shape[1] - 2); j0 = np.clip(np.floor(FJ).astype(int), 0, dem.shape[0] - 2)
+    tx_ = np.clip(FI - i0, 0, 1); ty_ = np.clip(FJ - j0, 0, 1)
+    e = (ground[j0, i0] * (1 - tx_) * (1 - ty_) + ground[j0, i0 + 1] * tx_ * (1 - ty_) +
+         ground[j0 + 1, i0] * (1 - tx_) * ty_ + ground[j0 + 1, i0 + 1] * tx_ * ty_)
+    # water fraction per elevation cell from the material grid
+    g8 = np.asarray(img)
+    wf = np.zeros((EH, EW), np.float32)
+    s16 = ECELL * 2
+    Hc_, Wc_ = (GH // s16) * s16, (GW // s16) * s16
+    wsub = (g8[:Hc_, :Wc_] == M['WATER']).reshape(Hc_ // s16, s16, Wc_ // s16, s16).mean(axis=(1, 3))
+    wf[:wsub.shape[0], :wsub.shape[1]] = wsub
+    WL = 0.7  # Mälaren
+    lake = (wf > 0.4) & (e < 8)   # Mälaren and the low river; inland ponds keep their own level
+    e = np.where(lake, WL, np.maximum(e, WL))
+    e = blur(e, 2.2)
+    e = np.where(lake, np.minimum(e, WL), e)
+    e = blur(e, 0.8)
+    q = np.clip(np.round(e * 4), 0, 255).astype(np.uint8)
+    import base64
+    elev = {'cell': ECELL, 'w': EW, 'h': EH, 'scale': 0.25, 'data': base64.b64encode(q.tobytes()).decode()}
+    print('terrain', EW, EH, 'range', round(float(e.min()), 1), round(float(e.max()), 1))
+    Image.fromarray(np.clip(e * 4, 0, 255).astype(np.uint8)).save(f'{RAW}/terrain.png')
+except FileNotFoundError:
+    print('no data-raw/dem.npy: run tools/fetch_dem.py for terrain heights')
+
 # road polylines for street names / minimap / parked cars
 road_out = []
 CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street',
        'service', 'unknown', 'pedestrian', 'footway', 'cycleway', 'path', 'steps', 'track', 'bridleway']
-for s in roads:
+for s in all_roads:
     n = (s['names'] or {}).get('primary') if s.get('names') else None
-    road_out.append({'c': CLS.index(s['class']), 'n': n or '', 'p': [round(v, 1) for p in s['geom'].coords for v in p]})
+    ro = {'c': CLS.index(s['class']), 'n': n or '', 'p': [round(v, 1) for p in s['geom'].coords for v in p]}
+    if s['lv']: ro['b'] = 1
+    road_out.append(ro)
 rail_out = [[round(v, 1) for p in s['geom'].coords for v in p] for s in rails]
 
 # filter trees that sit on roads/buildings
@@ -362,9 +513,10 @@ trees = [t for t in trees if 0 <= t[0] < WIDTH_M and 0 <= t[1] < HEIGHT_M and
 spawn = spawn_xy or proj(16.5436, 59.6104)  # Stora torget
 meta = {'cell': CELL, 'w': GW, 'h': GH, 'widthM': round(WIDTH_M, 1), 'heightM': round(HEIGHT_M, 1),
         'bbox': BBOX, 'materials': M, 'spawn': [round(spawn[0], 1), round(spawn[1], 1)],
-        'roadClasses': CLS, 'strip': 2048, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation'}
+        'roadClasses': CLS, 'strip': 2048, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation; terrain: Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA'}
 out = {'meta': meta, 'buildings': buildings, 'roads': road_out, 'rails': rail_out, 'carGraph': car_graph,
-       'pedGraph': ped_graph, 'lamps': lamps, 'trees': trees}
+       'pedGraph': ped_graph, 'lamps': lamps, 'trees': trees, 'decks': decks}
+if elev: out['elev'] = elev
 import os; os.makedirs(OUT, exist_ok=True)
 with open(f'{OUT}/map.json', 'w') as f: json.dump(out, f, separators=(',', ':'), ensure_ascii=False)
 with gzip.open(f'{OUT}/map.bin.gz', 'wb', 9) as f: f.write(img.tobytes())

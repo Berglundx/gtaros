@@ -22,6 +22,9 @@ export class GameMap {
     const bb = json.meta.bbox; this._bb = bb;
     this._mx = 111320 * Math.cos((bb[1] + bb[3]) / 2 * Math.PI / 180);
     this.landmarks = (json.landmarks || []).map(([n, x, y]) => ({ n, x, y }));
+    this._lv = 0; this._lvZ = 0;
+    this._initElev(json.elev);
+    this._initDecks(json.decks || []);
     this._indexRoads();
     this._indexBuildings();
     this.props = makeProps(this);
@@ -31,7 +34,94 @@ export class GameMap {
   // lon/lat → map metres (same projection as tools/geo.py)
   proj(lon, lat) { return [(lon - this._bb[0]) * this._mx, (this._bb[3] - lat) * 110574]; }
 
+  // ---- terrain height (metres above sea level, smoothed Copernicus DEM)
+  _initElev(e) {
+    if (!e) return;
+    this._ev = typeof Buffer !== 'undefined' ? Buffer.from(e.data, 'base64') : Uint8Array.from(atob(e.data), c => c.charCodeAt(0));
+    this._ew = e.w; this._eh = e.h; this._ec = e.cell; this._es = e.scale;
+  }
+  elev(x, y) {
+    const v = this._ev; if (!v) return 0;
+    let fx = x / this._ec, fy = y / this._ec;
+    fx = fx < 0 ? 0 : fx > this._ew - 1.001 ? this._ew - 1.001 : fx; fy = fy < 0 ? 0 : fy > this._eh - 1.001 ? this._eh - 1.001 : fy;
+    const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, o = j * this._ew + i, W = this._ew;
+    return ((v[o] * (1 - tx) + v[o + 1] * tx) * (1 - ty) + (v[o + W] * (1 - tx) + v[o + W + 1] * tx) * ty) * this._es;
+  }
+  // terrain gradient (rise per metre) along x and y
+  slope(x, y) { const d = 3; return [(this.elev(x + d, y) - this.elev(x - d, y)) / (2 * d), (this.elev(x, y + d) - this.elev(x, y - d)) / (2 * d)]; }
+
+  // ---- bridge decks: polylines with a height per vertex (see tools/build_map.py)
+  // Every moving thing has a level: lv 0 = on the ground, lv 1 = on a deck (with height z). Physics
+  // calls enter(e) / leave() around its map queries so solid()/mat() answer for that level.
+  _initDecks(D) {
+    this.decks = D; const B = 8; this._dB = B;
+    this._dW = Math.ceil(this.widthM / B) + 2; this._dH = Math.ceil(this.heightM / B) + 2;
+    this._dMask = new Uint8Array(this._dW * this._dH); this._dCells = new Map();
+    D.forEach((d, di) => {
+      d.i = di; const p = d.p, r = d.w + d.s + 0.6;
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (let k = 0; k + 3 < p.length; k += 2) {
+        const ax = Math.min(p[k], p[k + 2]) - r, bx = Math.max(p[k], p[k + 2]) + r, ay = Math.min(p[k + 1], p[k + 3]) - r, by = Math.max(p[k + 1], p[k + 3]) + r;
+        x0 = Math.min(x0, ax); y0 = Math.min(y0, ay); x1 = Math.max(x1, bx); y1 = Math.max(y1, by);
+        for (let gx = Math.max(0, (ax / B) | 0); gx <= Math.min(this._dW - 1, (bx / B) | 0); gx++)
+          for (let gy = Math.max(0, (ay / B) | 0); gy <= Math.min(this._dH - 1, (by / B) | 0); gy++) {
+            const key = gy * this._dW + gx; this._dMask[key] = 1;
+            let a = this._dCells.get(key); if (!a) this._dCells.set(key, a = []); a.push(di, k);
+          }
+      }
+      d.bb = [x0, y0, x1, y1]; d.top = Math.max(...d.z);
+    });
+  }
+  _dKey(x, y) { if (x < 0 || y < 0) return -1; const gx = (x / this._dB) | 0, gy = (y / this._dB) | 0; return gx < this._dW && gy < this._dH && this._dMask[gy * this._dW + gx] ? gy * this._dW + gx : -1; }
+  // Fills _qLow (lowest drivable deck z here, Infinity if none), _qNear (drivable deck z closest to the
+  // current entity's z, -1 if none) and _qBlock (a deck sits at head height: 1.6..2.4 m).
+  _deckQ(x, y, key) {
+    this._qLow = Infinity; this._qNear = -1; this._qBlock = false; this._qDeck = null;
+    const a = this._dCells.get(key); if (!a) return;
+    let bestDz = 3;
+    for (let n = 0; n < a.length; n += 2) {
+      const d = this.decks[a[n]], k = a[n + 1], p = d.p;
+      const ax = p[k], ay = p[k + 1], dx = p[k + 2] - ax, dy = p[k + 3] - ay, l = dx * dx + dy * dy;
+      let t = l ? ((x - ax) * dx + (y - ay) * dy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = ax + dx * t - x, ey = ay + dy * t - y, r = d.w + d.s;
+      if (ex * ex + ey * ey > r * r) continue;
+      const z = d.z[k >> 1] + (d.z[(k >> 1) + 1] - d.z[k >> 1]) * t;
+      if (z >= 1.6 && z < 2.4) this._qBlock = true;
+      if (d.k === 2) continue; // railway decks are never walked or driven on
+      if (z < this._qLow) this._qLow = z;
+      const dz = Math.abs(z - this._lvZ);
+      if (dz < bestDz) { bestDz = dz; this._qNear = z; this._qDeck = d; }
+    }
+  }
+  enter(e) { this._lv = e.lv | 0; this._lvZ = e.z || 0; }
+  leave() { this._lv = 0; this._lvZ = 0; }
+  // after moving e: climb onto a deck at its low end, or step off it
+  updLevel(e) {
+    const key = this._dKey(e.x, e.y);
+    if (key < 0) { if (e.lv) { e.lv = 0; e.z = 0; } return; }
+    this._lv = e.lv | 0; this._lvZ = e.lv ? e.z || 0 : 0;
+    this._deckQ(e.x, e.y, key);
+    if (!e.lv) { if (this._qLow < 1.6) { e.lv = 1; e.z = this._qLow; } }
+    else if (this._qNear < 0) { e.lv = 0; e.z = 0; }
+    else e.z = this._qNear;
+    this._lvZ = e.z || 0;
+  }
+  // height of the deck an entity on level 1 stands on (for drawing)
+  deckZ(x, y, near = 0) {
+    const key = this._dKey(x, y); if (key < 0) return 0;
+    const s = this._lvZ; this._lvZ = near; this._deckQ(x, y, key); this._lvZ = s;
+    return this._qNear < 0 ? 0 : this._qNear;
+  }
+  // any deck over or at this point (keeps spawns off and under bridges)
+  underDeck(x, y) {
+    const key = this._dKey(x, y); if (key < 0) return false;
+    const s = this._lvZ; this._lvZ = 0; this._deckQ(x, y, key); this._lvZ = s;
+    return this._qLow < Infinity || this._qBlock;
+  }
+  waterAt(e) { return !e.lv && this.water(e.x, e.y); }
+
   mat(x, y) {
+    if (this._lv) return MAT.ROAD;
     const cx = (x / this.cell) | 0, cy = (y / this.cell) | 0;
     if (x < 0 || y < 0 || cx >= this.w || cy >= this.h) return MAT.BUILDING;
     return this.grid[cy * this.w + cx];
@@ -45,7 +135,19 @@ export class GameMap {
     for (const l of this.landmarks) { const d = Math.hypot(l.x - x, l.y - y); if (d < bd) { bd = d; best = l; } }
     return best;
   }
-  solid(x, y) { return this.mat(x, y) === MAT.BUILDING; }
+  solid(x, y) {
+    const cx = (x / this.cell) | 0, cy = (y / this.cell) | 0;
+    const g = x < 0 || y < 0 || cx >= this.w || cy >= this.h || this.grid[cy * this.w + cx] === MAT.BUILDING;
+    const key = this._dKey(x, y);
+    if (this._lv) { // on a deck: everything off the deck is a railing once we are up
+      if (key < 0) return this._lvZ >= 1.6 || g;
+      this._deckQ(x, y, key);
+      return this._qNear < 0 ? (this._lvZ >= 1.6 || g) : false;
+    }
+    if (key < 0) return g;
+    this._deckQ(x, y, key);
+    return this._qBlock || g;
+  }
   water(x, y) { return this.mat(x, y) === MAT.WATER; }
   isRoad(x, y) { const m = this.mat(x, y); return m === MAT.ROAD || m === MAT.MARK || m === MAT.CROSSING; }
 

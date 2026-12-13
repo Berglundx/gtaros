@@ -107,6 +107,17 @@ export class Renderer {
     const img = g.createImageData(CPX, CPX), d = img.data;
     const m = this.map, snow = this.snowQ, wet = this.wet;
     const ox = cx * CPX, oy = cy * CPX;
+    // terrain: elevation + relief shading on a 2 m lattice, interpolated per pixel
+    const EN = CH / 2 + 1, ev = new Float32Array(EN * EN), shv = new Float32Array(EN * EN);
+    for (let b = 0; b < EN; b++) for (let a = 0; a < EN; a++) {
+      const wx = cx * CH + a * 2, wy = cy * CH + b * 2, e = m.elev(wx, wy), [sx, sy] = m.slope(wx, wy);
+      ev[b * EN + a] = e; shv[b * EN + a] = clamp(1 + (sx + sy) * 4.5, 0.8, 1.2) * (0.95 + clamp(e / 55, 0, 1) * 0.1);
+    }
+    const lat = (arr, i, j) => {
+      const fx = i / (2 * PPM), fy = j / (2 * PPM), a = fx | 0, b = fy | 0, tx = fx - a, ty = fy - b, o = b * EN + a;
+      return (arr[o] * (1 - tx) + arr[o + 1] * tx) * (1 - ty) + (arr[o + EN] * (1 - tx) + arr[o + EN + 1] * tx) * ty;
+    };
+    const prevRow = new Int16Array(CPX + 1);
     for (let j = 0; j < CPX; j++) {
       const wy = oy + j, cyl = wy >> 1;
       for (let i = 0; i < CPX; i++) {
@@ -170,6 +181,15 @@ export class Renderer {
         if (wet && wetK) {
           r *= 1 - 0.32 * wetK; gg *= 1 - 0.3 * wetK; b *= 1 - 0.22 * wetK;
           if (ihash(wx >> 3, (wy >> 3) + 999) < 0.12 * wetK && ihash(wx >> 1, wy >> 1) < 0.85) { r = 38; gg = 46; b = 64; }
+        }
+        // relief shading and contour lines every 2.5 m on open ground (bold every 10 m)
+        if (mat !== MAT.WATER) {
+          const sh = lat(shv, i, j); r *= sh; gg *= sh; b *= sh;
+          const band = Math.floor(lat(ev, i, j) / 2.5);
+          if (i > 0 && j > 0 && (band !== prevRow[i] || band !== prevRow[CPX]) && (mat === MAT.GRASS || mat === MAT.PARK || mat === MAT.FOREST || mat === MAT.DIRT || mat === MAT.PITCH)) {
+            const kk = Math.max(band, prevRow[i], prevRow[CPX]) % 4 === 0 ? 0.8 : 0.9; r *= kk; gg *= kk; b *= kk;
+          }
+          prevRow[i] = band; prevRow[CPX] = band;
         }
         const k = (j * CPX + i) * 4; d[k] = r; d[k + 1] = gg; d[k + 2] = b; d[k + 3] = 255;
       }
@@ -487,11 +507,25 @@ export class Renderer {
         else if ((v.time * 6 | 0) % 2) { ctx.fillStyle = '#ff3030'; ctx.fillRect(X, Y, 1, 1); }
       }
     }
-    for (const e of v.peds) if (e.st === 2 && inView(e.x, e.y)) this._drawPed(e, tx, ty);
-    for (const c of v.cars) if (inView(c.x, c.y, 14)) this._drawCar(c, tx, ty, S);
-    for (const e of v.peds) if (e.st !== 2 && inView(e.x, e.y)) this._drawPed(e, tx, ty);
-    for (const p of v.players) if (!p.dead && p.car < 0 && inView(p.x, p.y)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color }, tx, ty);
-    for (const p of v.players) if (p.dead && p.car < 0 && inView(p.x, p.y)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, st: 2, shirt: p.color }, tx, ty);
+    // things on the ground first; whatever is up on a bridge is drawn after the deck, projected to its height
+    const drawEnts = (L1) => {
+      let px = tx, py = ty, pS = S;
+      const at = o => {
+        if (!L1) return true;
+        const z = o.z != null && o.z > 0 ? o.z : m.deckZ(o.x, o.y, 5), k = Hc / (Hc - z);
+        px = x => (x - camX) * S * k + W / 2; py = y => (y - camY) * S * k + H / 2; pS = S * k; return true;
+      };
+      const on = o => (o.lv ? 1 : 0) === L1;
+      for (const e of v.peds) if (e.st === 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py);
+      for (const c of v.cars) if (on(c) && inView(c.x, c.y, 14) && at(c)) this._drawCar(c, px, py, pS);
+      for (const e of v.peds) if (e.st !== 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py);
+      for (const p of v.players) if (!p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color }, px, py);
+      for (const p of v.players) if (p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, st: 2, shirt: p.color }, px, py);
+    };
+    drawEnts(0);
+    const decks = [];
+    for (const d of m.decks) if (d.bb[2] > x0 - 15 && d.bb[0] < x1 + 15 && d.bb[3] > y0 - 15 && d.bb[1] < y1 + 15) decks.push(d);
+    this._decksInView = decks;
 
     // ---- low particles (smoke drawn later above roofs? keep under)
     for (const p of this.parts) {
@@ -501,6 +535,13 @@ export class Renderer {
       else if (p.k === 'blood') { ctx.fillStyle = '#9a0c10'; ctx.fillRect(X | 0, Y | 0, 1, 1); }
       else if (p.k === 'debris') { ctx.fillStyle = p.col || '#1a1614'; ctx.fillRect(X | 0, Y | 0, p.col ? 1 : 2, p.col ? 1 : 2); }
       else if (p.k === 'splash') { ctx.fillStyle = 'rgba(200,225,255,0.8)'; ctx.fillRect(X | 0, Y | 0, 1, 1); }
+    }
+
+    // ---- bridges (above ground traffic and smoke, below the buildings), then what drives on them
+    if (decks.length) {
+      decks.sort((a, b) => a.top - b.top);
+      this._drawDecks(decks, { ctx, tx, ty, S, Hc, camX, camY, snow: v.snow, time: v.time });
+      drawEnts(1);
     }
 
     // ---- lightmap for ground layer
@@ -525,6 +566,17 @@ export class Renderer {
           L.globalAlpha = li; const r = 11 * S;
           L.drawImage(lampG, tx(l[0]) - r, ty(l[1]) - r, r * 2, r * 2);
           if (wet) { L.globalAlpha = li * 0.5; L.drawImage(lampG, tx(l[0]) - r * 0.25, ty(l[1]), r * 0.5, r * 2.2); }
+        }
+        // lamps along road bridges, lighting the deck at its height
+        for (const d of this._decksInView || []) {
+          if (d.k === 2) continue;
+          const p = d.p, n = p.length / 2;
+          for (let i = 1; i < n - 1; i += 6) {
+            const z = d.z[i], k = this.Hc / (this.Hc - z), X = (p[2 * i] - camX) * S * k + W / 2, Y = (p[2 * i + 1] - camY) * S * k + H / 2;
+            L.globalAlpha = li; const r = (d.k ? 8 : 12) * S * k;
+            L.drawImage(lampG, X - r, Y - r, r * 2, r * 2);
+            glow.globalAlpha = li * 0.6; const g2 = 2.4; glow.drawImage(lampG, X / 2 - g2, Y / 2 - g2, g2 * 2, g2 * 2); glow.globalAlpha = 1;
+          }
         }
         // warm light spilling from lit windows onto the pavement
         const spillG = glowSprite('rgba(255,200,130,0.8)');
@@ -594,11 +646,14 @@ export class Renderer {
     }
 
     // ---- ground emissives (after lighting so they stay bright)
+    const tx0 = tx, ty0 = ty;
     const E = (X, Y, w, h, col, gl = 1) => { ctx.fillStyle = col; ctx.fillRect(X | 0, Y | 0, w, h); if (gl && lights) { glow.globalAlpha = gl * Math.max(night, 0.3); glow.fillStyle = col; glow.fillRect(X / 2, Y / 2, Math.max(1, w / 2) + 0.5, Math.max(1, h / 2) + 0.5); } };
     for (const c of v.cars) {
       if (!inView(c.x, c.y, 10) || c.wreck) continue;
       const T = CAR_TYPES[c.t], ca = Math.cos(c.a), sa = Math.sin(c.a);
       const hl = T.len / 2 - 0.15, hw = T.wid / 2 - 0.3;
+      let tx = tx0, ty = ty0;
+      if (c.lv) { const z = c.z > 0 ? c.z : m.deckZ(c.x, c.y, 5), k = Hc / (Hc - z); tx = x => (x - camX) * S * k + W / 2; ty = y => (y - camY) * S * k + H / 2; }
       if (lights && c.lit) for (const s of [-1, 1]) E(tx(c.x + ca * hl - sa * hw * s), ty(c.y + sa * hl + ca * hw * s), 1, 1, '#fff6d8', 1.4);
       if (lights || c.brake) for (const s of [-1, 1]) E(tx(c.x - ca * hl - sa * hw * s), ty(c.y - sa * hl + ca * hw * s), 1, 1, c.brake ? '#ff2a20' : '#b01810', c.brake ? 1 : 0.5);
       if (c.siren) { const ph = (v.time * 6 + c.id) % 2 < 1; E(tx(c.x - sa * 0.4), ty(c.y + ca * 0.4), 2, 2, ph ? '#ff2030' : '#3060ff', 2); E(tx(c.x + sa * 0.4), ty(c.y - ca * 0.4), 2, 2, ph ? '#3060ff' : '#ff2030', 2); }
@@ -770,6 +825,66 @@ export class Renderer {
       if (hit && i % 2 === 0 && li > 0.05) hits.push([ox + dx * d, oy + dy * d, li * (1 - d / range) * (0.6 + 0.4 * Math.sin(t * Math.PI)), dx, dy]);
     }
     return pts;
+  }
+
+  // Bridge decks as raised strips: shadow, piers, girder side, surface, markings and railings,
+  // every vertex projected with the same perspective as the buildings (k = Hc / (Hc - z)).
+  _drawDecks(decks, o) {
+    const { ctx, tx, ty, S, Hc, camX, camY } = o, W2 = this.W / 2, H2 = this.H / 2;
+    const P = (x, y, z) => { const k = Hc / (Hc - z); return [(x - camX) * S * k + W2, (y - camY) * S * k + H2]; };
+    const path = (d, z0, off, dz = 0) => { // polyline at height z+dz, shifted sideways by off metres
+      const p = d.p, n = p.length / 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+        let nx = -(p[2 * b + 1] - p[2 * a + 1]), ny = p[2 * b] - p[2 * a]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+        const z = z0 === null ? 0 : Math.max(0, d.z[i] + dz * Math.min(1, d.z[i]));
+        const sx = z0 === null ? d.z[i] * 0.35 : 0, sy = z0 === null ? d.z[i] * 0.55 : 0; // ground shadow offset
+        const [X, Y] = P(p[2 * i] + nx * off + sx, p[2 * i + 1] + ny * off + sy, z);
+        i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+      }
+    };
+    const snow = clamp(o.snow || 0, 0, 1);
+    const mix = (c, k) => `rgb(${c.map(v => Math.round(v + (228 - v) * k)).join(',')})`;
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+    for (const d of decks) {
+      const hw = d.w + d.s, kt = Hc / (Hc - d.top * 0.7);
+      // shadow on the ground
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = hw * 2 * S; path(d, null, 0); ctx.stroke();
+      // piers every ~16 m where the deck is high
+      const p = d.p, n = p.length / 2;
+      ctx.strokeStyle = '#4a4b50';
+      for (let i = 2; i < n - 2; i += 4) {
+        const z = d.z[i]; if (z < 2.5) continue;
+        const a = i - 1, b = i + 1; let nx = -(p[2 * b + 1] - p[2 * a + 1]), ny = p[2 * b] - p[2 * a]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+        for (const sd of hw > 5 ? [-1, 1] : [0]) {
+          const x = p[2 * i] + nx * sd * (hw - 1.5), y = p[2 * i + 1] + ny * sd * (hw - 1.5);
+          const [X1, Y1] = P(x, y, z - 1);
+          ctx.lineWidth = 1.4 * S; ctx.beginPath(); ctx.moveTo(tx(x), ty(y)); ctx.lineTo(X1, Y1); ctx.stroke();
+        }
+      }
+      // girder side (the underside edge seen in perspective), then the deck surface
+      ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#77777e'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -1.1); ctx.stroke();
+      ctx.strokeStyle = d.k === 2 ? '#3a342e' : '#5e5e66'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -0.15); ctx.stroke();
+      if (d.k === 2) {
+        ctx.strokeStyle = mix([104, 92, 78], snow * 0.7); ctx.lineWidth = d.w * 2 * S * kt; path(d, 1, 0); ctx.stroke();
+        ctx.strokeStyle = '#4a3a2e'; ctx.setLineDash([1, 2]); ctx.lineWidth = 2.6 * S * kt; path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = '#b4b4bc'; ctx.lineWidth = 1; for (const sd of [-0.75, 0.75]) { path(d, 1, sd); ctx.stroke(); }
+      } else {
+        if (d.s) { ctx.strokeStyle = mix([158, 156, 150], snow * 0.8); ctx.lineWidth = hw * 2 * S * kt; path(d, 1, 0); ctx.stroke(); }
+        ctx.strokeStyle = d.k === 1 ? mix([142, 124, 100], snow * 0.8) : mix([64, 65, 71], snow * 0.55);
+        ctx.lineWidth = d.w * 2 * S * kt; path(d, 1, 0); ctx.stroke();
+        if (d.k === 0 && d.w >= 4.4) { ctx.strokeStyle = 'rgba(226,222,200,0.9)'; ctx.lineWidth = Math.max(1, 0.25 * S); ctx.setLineDash([3 * S, 6 * S]); path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]); }
+        if (d.k === 0 && d.s) { ctx.strokeStyle = 'rgba(120,120,124,0.9)'; ctx.lineWidth = 1; for (const sd of [-d.w, d.w]) { path(d, 1, sd); ctx.stroke(); } }
+      }
+      // railings: posts line at the deck edge and a rail 1 m up
+      ctx.lineWidth = 1;
+      for (const sd of [-hw, hw]) {
+        ctx.strokeStyle = 'rgba(40,40,46,0.9)'; path(d, 1, sd); ctx.stroke();
+        ctx.strokeStyle = d.k === 2 ? 'rgba(150,150,140,0.9)' : 'rgba(205,208,214,0.95)'; path(d, 1, sd, 1); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   _drawCar(c, tx, ty, S) {

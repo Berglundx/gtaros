@@ -58,6 +58,13 @@ hosted anywhere.
   (the street name pops up as you drive), one-way streets, crossings, sidewalks, cobbled squares
   (Stora torget, Fiskartorget…), parks, railway, Svartån and Mälaren. Skrapan towers over
   Kopparbergsvägen.
+- **Hills and bridges**: terrain heights come from the Copernicus 30 m elevation model, shown as
+  relief shading and contour lines on the ground and the minimap. Cars slow down climbing
+  Djäkneberget and roll downhill, and the HUD shows your altitude (▲ metres above sea level). The
+  86 real bridges in the OpenStreetMap data are raised decks with ramps, piers, railings and lamps:
+  the E18 runs under the Emausmotet and Rocklundamotet bridges, Strandbron and the footbridges cross
+  Svartån, and Mälarbanan crosses on its own bridges. Cars, pedestrians and players drive or walk
+  over them or pass underneath; things on different levels never collide.
 - **Pseudo-3D pixel art**: buildings are extruded with perspective like the classic top-down
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
   generated pixel by pixel from the map.
@@ -77,7 +84,8 @@ hosted anywhere.
   Toyota Corolla, Tesla Model Y, VW Transporter, Toyota Hilux, Volvo V70 taxis, Volvo V90 police
   cars and VL city buses), each with its own handling and pixel sprite. The model name flashes up
   when you get in. Rare finds: the Volvo Amazon, an EPA-traktor (top speed 30 km/h) and Volvo BM
-  farm tractors that drive anywhere. Somewhere in Kopparlunden a **Stridsvagn 122** is hidden: it
+  farm tractors that drive anywhere. A **Stridsvagn 122** is hidden at a random dead end somewhere
+in the city (a new place every game): it
   is nearly indestructible, crushes cars and lamp posts, and its turret (mouse, or Z / X) fires
   120 mm shells. Stealing it earns you 3 stars straight away, and it returns a few minutes after
   it is destroyed.
@@ -125,9 +133,11 @@ hosted anywhere.
 
 ```
 tools/fetch_overture.py   download Overture Maps (OSM) parquet row groups for the bbox
+tools/fetch_dem.py        download Copernicus GLO-30 terrain heights for the bbox (public AWS bucket)
 tools/geo.py              map extent and projection shared by the build tools
 tools/landmarks.py        style landmarks (colours, roofs, spires, towers) and list sightseeing spots
-tools/build_map.py        rasterise to a 0.5 m material grid + JSON (buildings, roads, graphs, lamps, trees)
+tools/build_map.py        rasterise to a 0.5 m material grid + JSON (buildings, roads, graphs, lamps, trees,
+                          bridge decks cut from road_flags/level_rules, 8 m terrain grid)
 tools/build_web.sh        static single-player build → dist/
 server/server.js          http + WebSocket server, 30 Hz world tick, 15 Hz snapshots
 shared/                   code that runs on both server and client
@@ -155,7 +165,7 @@ The bounding box is set in `tools/geo.py` (`BBOX = (16.526, 59.600, 16.614, 59.6
 5 × 3.5 km). Widen it to add more of Västerås, then:
 
 ```bash
-pip install pyarrow shapely pillow numpy
+pip install pyarrow shapely pillow numpy rasterio
 npm run build-map
 ```
 
@@ -165,3 +175,7 @@ Map data © OpenStreetMap contributors, distributed under the ODbL, via the
 [Overture Maps Foundation](https://overturemaps.org). Building heights come from the data where
 present; elsewhere they are estimated. Google Maps data is not used: its terms do not allow
 extracting it. OpenStreetMap is the open equivalent and is very detailed for Västerås.
+
+Terrain: Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018,
+provided under COPERNICUS by the European Union and ESA. It is a surface model, so the build takes
+a low percentile over ~120 m to drop roofs and tree tops, pins Mälaren to 0.7 m and smooths it.

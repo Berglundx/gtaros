@@ -8,6 +8,7 @@ const EMPTY = { th: 0, st: 0, hb: 0 };
 export function stepCar(car, inp, map, dt) {
   const T = CAR_TYPES[car.t];
   if (car.hp <= 0 || car.sunk) inp = EMPTY;
+  map.enter(car);
   let c = Math.cos(car.a), s = Math.sin(car.a);
   let vf = car.vx * c + car.vy * s;
   let vr = -car.vx * s + car.vy * c;
@@ -25,6 +26,8 @@ export function stepCar(car, inp, map, dt) {
     if (vf > 0.5) vf += T.brake * dt * inp.th;
     else vf += T.accel * 0.6 * inp.th * dt * Math.max(0, 1 + vf / (top * 0.3));
   }
+  // hills: gravity along the terrain slope (decks are level enough to ignore)
+  if (!car.lv) { const [gx, gy] = map.slope(car.x, car.y); vf -= 9.81 * (gx * c + gy * s) * dt; }
   // drag + rolling resistance
   vf -= vf * (offroad ? 0.9 : 0.12) * dt;
   const roll = (inp.th === 0 ? 2.2 : 0.6) * dt;
@@ -53,6 +56,7 @@ export function stepCar(car, inp, map, dt) {
   } else car.water = 0;
 
   const impact = moveWithCollision(car, T, map, dt);
+  map.updLevel(car); map.leave();
   return { impact, skid: Math.abs(vr) > 4.5 || (inp.hb && Math.abs(vf) > 6), water: inWater, vf, vr };
 }
 
@@ -124,9 +128,13 @@ export function carCircles(car) {
   return out;
 }
 
+// Things on different levels (under / on a bridge) never touch.
+export const sameLv = (a, b) => (a.lv | 0) === (b.lv | 0);
+
 // Resolve collision between car a and b. massB=Infinity treats b as immovable.
 // Returns impact speed (0 if none).
 export function collideCars(a, b, moveB = true) {
+  if ((a.lv | 0) !== (b.lv | 0)) return 0;
   const dx0 = a.x - b.x, dy0 = a.y - b.y;
   const ra = CAR_TYPES[a.t].len / 2 + CAR_TYPES[b.t].len / 2;
   if (dx0 * dx0 + dy0 * dy0 > ra * ra) return 0;
@@ -156,14 +164,18 @@ export function collideCars(a, b, moveB = true) {
 // Move a walking body (radius r) with building collision; slides along walls.
 export function moveWalker(e, dx, dy, map, r = 0.35) {
   const tryMove = (nx, ny) => !map.solid(nx + r, ny) && !map.solid(nx - r, ny) && !map.solid(nx, ny + r) && !map.solid(nx, ny - r);
-  if (tryMove(e.x + dx, e.y + dy)) { e.x += dx; e.y += dy; return true; }
-  if (tryMove(e.x + dx, e.y)) { e.x += dx; return false; }
-  if (tryMove(e.x, e.y + dy)) { e.y += dy; return false; }
-  return false;
+  map.enter(e);
+  let ok = false;
+  if (tryMove(e.x + dx, e.y + dy)) { e.x += dx; e.y += dy; ok = true; }
+  else if (tryMove(e.x + dx, e.y)) e.x += dx;
+  else if (tryMove(e.x, e.y + dy)) e.y += dy;
+  map.updLevel(e); map.leave();
+  return ok;
 }
 
 // circle (x,y,r) overlap with car; returns push vector or null
-export function circleVsCar(x, y, r, car) {
+export function circleVsCar(x, y, r, car, lv = 0) {
+  if ((lv | 0) !== (car.lv | 0)) return null;
   for (const [cx, cy, cr] of carCircles(car)) {
     const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
     if (d < r + cr) return [d ? dx / d : 1, d ? dy / d : 0, r + cr - d];

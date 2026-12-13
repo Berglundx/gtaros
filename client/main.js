@@ -86,7 +86,7 @@ class Game {
         this.pendingEnter = false;
         const c = m.car; me.car = { ...c, siren: false, burnT: 0, sunk: false, water: 0, roll: 0, rollV: 0, up: false };
         if (c.cw && !CAR_TYPES[c.t].cannon) setTimeout(() => this.toast(`This car has ${CAR_WEAPONS[c.cw].name}! [F] fire`, 2.5), 300);
-        me.x = c.x; me.y = c.y;
+        me.x = c.x; me.y = c.y; me.lv = c.lv | 0; me.z = c.z || 0;
         const T = CAR_TYPES[c.t];
         if (c.ta == null) me.car.ta = c.a;
         this._carBanner(T);
@@ -106,7 +106,7 @@ class Game {
       }
       case 'spawn':
         if (me.car) this._leaveCar(false);
-        Object.assign(me, { x: m.x, y: m.y, hp: 100, dead: false, car: null });
+        Object.assign(me, { x: m.x, y: m.y, hp: 100, dead: false, car: null, lv: 0, z: 0 });
         if (m.round) { me.ammo = startAmmo(); me.w = W.pistol; me.armor = 0; this.toast('NEW ROUND: FIGHT!', 3); }
         this.cam.x = m.x; this.cam.y = m.y; break;
       case 'msg': this.toast(m.text, 3); break;
@@ -266,7 +266,7 @@ class Game {
         x: lerp(ca[3], cb[3], f) + cb[6] * ext, y: lerp(ca[4], cb[4], f) + cb[7] * ext, a: ca[5] + angDiff(ca[5], cb[5]) * f,
         vx: cb[6], vy: cb[7], hp: cb[8], drv: cb[9], owner: cb[11],
         siren: !!(flags & 1), burning: !!(flags & 2), wreck: !!(flags & 4), sunk: !!(flags & 8), brake: !!(flags & 16), smoking: !!(flags & 32),
-        lit: cb[9] > 0 && !(flags & 4), av: 0, up: !!(flags & 64), cw: cb[12] || 0, roll: cb[13] || 0, ta: cb[14] || cb[5],
+        lit: cb[9] > 0 && !(flags & 4), av: 0, up: !!(flags & 64), cw: cb[12] || 0, roll: cb[13] || 0, ta: cb[14] || cb[5], lv: (flags & 128) ? 1 : 0,
       });
     }
     const peds = [];
@@ -275,14 +275,14 @@ class Game {
       const st = this.killed.has(id) ? 2 : eb[4];
       const x = lerp(ea[1], eb[1], f), y = lerp(ea[2], eb[2], f);
       const mv = Math.hypot(eb[1] - ea[1], eb[2] - ea[2]);
-      peds.push({ id, x, y, a: ea[3] + angDiff(ea[3], eb[3]) * f, st, skin: eb[5], anim: mv > 0.01 && st !== 2 && st !== 4 ? (this.time * (st === 1 || st === 3 ? 22 : 12)) | 0 : 0 });
+      peds.push({ id, x, y, a: ea[3] + angDiff(ea[3], eb[3]) * f, st, skin: eb[5], lv: eb[6] | 0, anim: mv > 0.01 && st !== 2 && st !== 4 ? (this.time * (st === 1 || st === 3 ? 22 : 12)) | 0 : 0 });
       if (st === 2 && mv > 0.12 && Math.random() < 0.35) this.renderer.addDecal({ k: 'blood', x, y, s: Math.random() * 1e4 | 0, r: 0.5 }); // body sliding: smear
     }
     const players = [];
     for (const [id, pb] of b.pl) {
       if (id === me.id) continue;
       const pa = a.pl.get(id) || pb, r = this.roster.get(id) || { name: '?', color: '#fff' };
-      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10] });
+      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10], lv: pb[12] | 0 });
     }
     this.view = { cars, peds, players };
   }
@@ -349,8 +349,8 @@ class Game {
     if (this.sendT <= 0) {
       this.sendT = 0.05;
       const c = me.car;
-      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead, w: me.w,
-        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0, ta: c.ta != null ? +c.ta.toFixed(2) : undefined } : null });
+      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead, w: me.w, lv: me.lv | 0, z: +(me.z || 0).toFixed(2),
+        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0, ta: c.ta != null ? +c.ta.toFixed(2) : undefined, lv: c.lv | 0, z: +(c.z || 0).toFixed(2) } : null });
     }
 
     // camera
@@ -394,7 +394,7 @@ class Game {
       if (me.kvx) { mx = 0; my = 0; }
     }
     const l = Math.hypot(mx, my);
-    const inWater = map.water(me.x, me.y);
+    const inWater = map.waterAt(me);
     const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 7 : 4.2;
     if (l) {
       mx /= l; my /= l;
@@ -412,7 +412,7 @@ class Game {
     // cars push / hit me
     for (const c of cars) {
       if (Math.abs(c.x - me.x) > 8 || Math.abs(c.y - me.y) > 8 || c.sunk) continue;
-      const h = circleVsCar(me.x, me.y, 0.35, c);
+      const h = circleVsCar(me.x, me.y, 0.35, c, me.lv);
       if (!h) continue;
       const sp = Math.hypot(c.vx, c.vy);
       if (sp > 5 && !c.wreck) {
@@ -573,11 +573,11 @@ class Game {
     for (let k = 0; k < 30 && !best; k++) {
       const a = Math.random() * 6.283, d = (spot.street ? 0 : 14) + k * 1.5;
       const u = g.nearest(spot.x + Math.cos(a) * d, spot.y + Math.sin(a) * d, 40);
-      if (u >= 0 && !map.solid(g.x(u), g.y(u)) && !map.water(g.x(u), g.y(u))) best = [g.x(u), g.y(u)];
+      if (u >= 0 && !map.solid(g.x(u), g.y(u)) && !map.water(g.x(u), g.y(u)) && !map.underDeck(g.x(u), g.y(u))) best = [g.x(u), g.y(u)];
     }
     if (!best) return;
     if (me.car) this._leaveCar(true);
-    me.x = best[0]; me.y = best[1];
+    me.x = best[0]; me.y = best[1]; me.lv = 0; me.z = 0;
     this.cam.x = spot.street ? me.x : lerp(me.x, spot.x, 0.6); this.cam.y = spot.street ? me.y : lerp(me.y, spot.y, 0.6); this.cam.z = 0.8;
     if (!spot.street) this.camHold = { x: spot.x, y: spot.y, z: 0.78, until: this.time + 7 };
     this.link.send({ type: 'tp', x: me.x, y: me.y });
@@ -698,7 +698,7 @@ class Game {
     if (sp > 2.2) {
       for (const e of peds) {
         if (e.st === 2 || this.killed.has(e.id) || Math.abs(e.x - c.x) > 7 || Math.abs(e.y - c.y) > 7) continue;
-        if (!circleVsCar(e.x, e.y, 0.35, c) || this.bumped.get(e.id) > this.time) continue;
+        if (!circleVsCar(e.x, e.y, 0.35, c, e.lv) || this.bumped.get(e.id) > this.time) continue;
         this.bumped.set(e.id, this.time + 1.2);
         const vx = +c.vx.toFixed(2), vy = +c.vy.toFixed(2);
         if (sp > 6 || e.st === 4) { // splat: the body is thrown down the street
@@ -713,7 +713,7 @@ class Game {
       }
       for (const p of players) {
         if (p.dead || p.car >= 0) continue;
-        if (circleVsCar(p.x, p.y, 0.35, c) && !(p._hitT > this.time)) { p._hitT = this.time + 1; R.blood(p.x, p.y, 8); this.audio.thud(1); this.link.send({ type: 'hit', k: 'player', id: p.id, how: 'car', dmg: sp * 5, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) }); }
+        if (circleVsCar(p.x, p.y, 0.35, c, p.lv) && !(p._hitT > this.time)) { p._hitT = this.time + 1; R.blood(p.x, p.y, 8); this.audio.thud(1); this.link.send({ type: 'hit', k: 'player', id: p.id, how: 'car', dmg: sp * 5, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) }); }
       }
     }
     // fire / explosion
@@ -730,7 +730,7 @@ class Game {
     } else if (c.hp < 35 && Math.random() < 0.3) R.smoke(c.x + Math.cos(c.a) * T.len / 2.5, c.y + Math.sin(c.a) * T.len / 2.5);
     if (this.hit('KeyG') && c.t === CAR.police) { c.siren = !c.siren; }
     if (this.hit('KeyQ') || (ap && ap.horn)) { this.audio.horn(1); this.link.send({ type: 'horn' }); }
-    me.x = c.x; me.y = c.y; me.a = c.a;
+    me.x = c.x; me.y = c.y; me.a = c.a; me.lv = c.lv | 0; me.z = c.z || 0;
     if (this.hit('KeyE', 'Enter') || (ap && ap.exit)) this._leaveCar(true);
   }
 
@@ -820,11 +820,14 @@ class Game {
   _leaveCar(send, blownUp = false) {
     const me = this.me, c = me.car; if (!c) return;
     const T = CAR_TYPES[c.t];
+    me.x = c.x; me.y = c.y; me.lv = c.lv | 0; me.z = c.z || 0;
+    this.map.enter(c);
     for (const side of [1, -1]) {
       const x = c.x + Math.sin(c.a) * side * (T.wid / 2 + 0.7), y = c.y - Math.cos(c.a) * side * (T.wid / 2 + 0.7);
       if (!this.map.solid(x, y)) { me.x = x; me.y = y; break; }
     }
-    if (send) this.link.send({ type: 'exit', car: { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, up: !!c.up, ca: c.ca || 0 } });
+    this.map.updLevel(me); this.map.leave();
+    if (send) this.link.send({ type: 'exit', car: { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, up: !!c.up, ca: c.ca || 0, lv: c.lv | 0, z: c.z || 0 } });
     this.audio.skid(false);
     this.tracks.delete(c.id);
     me.car = null;
@@ -856,7 +859,7 @@ class Game {
       cars.push({ ...c, lit: true, burning: !!c.burnT, smoking: c.hp < 35, wreck: false, drv: 2 });
     }
     const players = v.players.slice();
-    players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, dead: me.dead, name: this.name, color: me.color, isMe: true });
+    players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, dead: me.dead, name: this.name, color: me.color, isMe: true, lv: me.lv | 0, z: me.z || 0 });
     this.renderer.render({ cam: this.cam, clock: this.clock, weather: this.weather, wi: this.wi, snow: this.snow, cars, peds: v.peds, players, me: me, time: this.time, dt, pickups: this.pickups, projs: this.projs, knocked: this.knocked, mines: this.mines, oils: this.oils, shops: this.map.shops });
     this._arrows(v.players);
     this.hudT -= dt;
@@ -923,7 +926,8 @@ class Game {
     $('hpfill').style.width = clamp(me.hp, 0, 100) + '%';
     const h = Math.floor(this.clock), mnt = Math.floor((this.clock % 1) * 60);
     const icon = { clear: '☀', cloudy: '☁', rain: '☂', storm: 'ϟ', snow: '❄', fog: '≋' }[this.weather] || '';
-    $('clock').textContent = `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')} ${icon}`;
+    const tg = me.car || me, alt = Math.round(this.map.elev(tg.x, tg.y) + (tg.lv ? tg.z || 0 : 0));
+    $('clock').textContent = `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')} ${icon} ▲${alt}m`;
     const c = me.car;
     $('carhud').style.display = c ? 'block' : 'none';
     if (c) {
@@ -957,9 +961,22 @@ class Game {
     };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const c = col[m.matCell(x * f + 1, y * f + 1)] || [255, 0, 255], i = (y * W + x) * 4;
-      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+      // relief shading from the terrain model, lit from the north-west
+      const wx = x * f * m.cell, wy = y * f * m.cell, [sx, sy] = m.slope(wx, wy);
+      const sh = clamp(1 + (sx + sy) * 6, 0.72, 1.28) * (0.9 + clamp(m.elev(wx, wy) / 60, 0, 1) * 0.2);
+      d[i] = c[0] * sh; d[i + 1] = c[1] * sh; d[i + 2] = c[2] * sh; d[i + 3] = 255;
     }
     g.putImageData(img, 0, 0);
+    // bridges on top
+    g.lineCap = 'round';
+    for (const dk of m.decks) {
+      const p = dk.p, sc = 1 / (f * m.cell);
+      for (const [w, col] of [[(dk.w + dk.s) * 2 + 1.5, dk.k === 2 ? '#3a3026' : '#2a2a30'], [(dk.w + dk.s) * 2, dk.k === 2 ? '#6a5a4a' : dk.k === 1 ? '#8a7e6a' : '#5c5c66']]) {
+        g.strokeStyle = col; g.lineWidth = Math.max(1, w * sc); g.beginPath();
+        for (let k = 0; k < p.length; k += 2) k ? g.lineTo(p[k] * sc, p[k + 1] * sc) : g.moveTo(p[k] * sc, p[k + 1] * sc);
+        g.stroke();
+      }
+    }
     this.mini = { cv, f, W, H };
   }
 

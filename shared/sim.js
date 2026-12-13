@@ -91,7 +91,7 @@ export class World {
       const u = g.nearest(x + Math.cos(a) * d, y + Math.sin(a) * d, 60);
       if (u < 0) continue;
       const px = g.x(u) + (this.R() - 0.5) * 2, py = g.y(u) + (this.R() - 0.5) * 2;
-      if (this.map.solid(px, py) || this.map.water(px, py)) continue;
+      if (this.map.solid(px, py) || this.map.water(px, py) || this.map.underDeck(px, py)) continue;
       let near = 999;
       for (const o of this.players.values()) if (!o.dead) near = Math.min(near, Math.hypot(o.x - px, o.y - py));
       const sc = Math.min(near, 60);
@@ -110,7 +110,7 @@ export class World {
       const u = Math.floor(this.R() * n);
       const x = g.x(u), y = g.y(u), d = Math.hypot(x - sx, y - sy);
       if (this.R() > 0.12 + Math.exp(-d / 700)) continue;
-      if (this.map.solid(x, y) || this.map.water(x, y)) continue;
+      if (this.map.solid(x, y) || this.map.water(x, y) || this.map.underDeck(x, y)) continue;
       if (pts.some(p => Math.abs(p[0] - x) < 22 && Math.abs(p[1] - y) < 22)) continue;
       pts.push([x, y]);
       let r = this.R() * tot, k = kinds[0][0];
@@ -132,13 +132,13 @@ export class World {
     switch (msg.type) {
       case 'st': {
         p.x = +msg.x || 0; p.y = +msg.y || 0; p.a = +msg.a || 0; p.hp = clamp(+msg.hp, 0, 100); p.anim = msg.an | 0;
-        p.dead = !!msg.dead; p.w = msg.w | 0;
+        p.dead = !!msg.dead; p.w = msg.w | 0; p.lv = msg.lv ? 1 : 0; p.z = +msg.z || 0;
         if (msg.car && p.car >= 0) {
           const c = this.cars.get(p.car);
           if (c && c.drv === pid) {
             Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av,
               hp: clamp(+msg.car.hp, -50, CAR_TYPES[c.t].hp), ta: +msg.car.ta || c.a, siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false,
-              roll: +msg.car.rl || 0, up: !!msg.car.up, ca: clamp(msg.car.ca | 0, 0, c.ca || 0) });
+              roll: +msg.car.rl || 0, up: !!msg.car.up, ca: clamp(msg.car.ca | 0, 0, c.ca || 0), lv: msg.car.lv ? 1 : 0, z: +msg.car.z || 0 });
             if (c.hp <= 0 && !c.burn && !c.wreck && !c.sunk) c.burn = 4;
           }
         }
@@ -165,7 +165,7 @@ export class World {
       case 'exit': {
         const c = this.cars.get(p.car);
         if (c && c.drv === pid) {
-          if (msg.car) Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av, hp: +msg.car.hp, up: !!msg.car.up, roll: msg.car.up ? Math.PI : 0, ca: clamp(msg.car.ca | 0, 0, c.ca || 0) });
+          if (msg.car) Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av, hp: +msg.car.hp, up: !!msg.car.up, roll: msg.car.up ? Math.PI : 0, ca: clamp(msg.car.ca | 0, 0, c.ca || 0), lv: msg.car.lv ? 1 : 0, z: +msg.car.z || 0 });
           if (c.up && !c.burn && !c.wreck) c.burn = 3.5;
           c.drv = null; c.siren = false; c.brake = false;
           this.event({ k: 'door', x: c.x, y: c.y });
@@ -264,7 +264,7 @@ export class World {
         break;
       }
       case 'respawn': {
-        const [x, y] = this._spawnPoint(); p.x = x; p.y = y; p.hp = 100; p.dead = false;
+        const [x, y] = this._spawnPoint(); p.x = x; p.y = y; p.hp = 100; p.dead = false; p.lv = 0; p.z = 0;
         for (let i = 0; i < 20; i++) this._spawnPed(x, y, 10);
         for (let i = 0; i < 8; i++) this._spawnTraffic(x, y, false, null, 25);
         this.send(pid, { type: 'spawn', x, y });
@@ -375,7 +375,7 @@ export class World {
       p.kills = 0; p.wanted = 0;
       if (p.car >= 0) { const c = this.cars.get(p.car); if (c && c.drv === p.id) c.drv = null; p.car = -1; }
       const [x, y] = this._spawnPoint();
-      p.x = x; p.y = y; p.hp = 100; p.dead = false;
+      p.x = x; p.y = y; p.hp = 100; p.dead = false; p.lv = 0; p.z = 0;
       if (p.bot) { p.armor = 0; p.ammo = startAmmo(); p.w = W.pistol; p.ai.t = null; p.ai.pk = null; }
       else this.send(p.id, { type: 'spawn', x, y, round: true });
     }
@@ -461,14 +461,25 @@ export class World {
     return CAR.sedan;
   }
 
-  // The hidden tank: parked in the old industrial yards of Kopparlunden, comes back a while after it is destroyed
+  // The hidden tank: parked at a random quiet dead end somewhere in the city (a new place every game
+  // and every time it comes back after being destroyed)
   _spawnTank() {
-    const g = this.map.carGraph, [tx, ty] = this.map.proj(16.5596, 59.6170);
-    let u = g.nearest(tx, ty, 120); if (u < 0) return;
-    // prefer a quiet dead end nearby
-    for (let i = 0; i < g.n; i++) if (g.adj[i].length === 1 && Math.hypot(g.x(i) - tx, g.y(i) - ty) < Math.hypot(g.x(u) - tx, g.y(u) - ty) + 25 && Math.hypot(g.x(i) - tx, g.y(i) - ty) < 90) { u = i; break; }
-    const nb = g.adj[u][0] ? g.adj[u][0][0] : u;
-    const a = Math.atan2(g.y(nb) - g.y(u), g.x(nb) - g.x(u));
+    const g = this.map.carGraph, m = this.map;
+    if (!this._deadEnds) {
+      this._deadEnds = [];
+      for (let i = 0; i < g.n; i++) {
+        if (g.adj[i].length !== 1) continue;
+        const x = g.x(i), y = g.y(i);
+        if (x < 150 || y < 150 || x > m.widthM - 150 || y > m.heightM - 150) continue;
+        const nb = g.adj[i][0][0], a = Math.atan2(g.y(nb) - y, g.x(nb) - x);
+        let ok = true; // room for a 7.7 x 3.7 m tank
+        for (let d = -4; d <= 4 && ok; d += 2) for (let s = -2; s <= 2 && ok; s += 2)
+          if (m.solid(x + Math.cos(a) * d - Math.sin(a) * s, y + Math.sin(a) * d + Math.cos(a) * s) || m.water(x + Math.cos(a) * d, y + Math.sin(a) * d)) ok = false;
+        if (ok && !m.underDeck(x, y)) this._deadEnds.push([i, a]);
+      }
+    }
+    if (!this._deadEnds.length) return;
+    const [u, a] = this._deadEnds[Math.floor(this.R() * this._deadEnds.length)];
     const c = this._makeCar(CAR.tank, g.x(u), g.y(u), a);
     c.parked = true; c.keep = true; c.cw = CW.cannon; c.ca = 999; c.ta = a;
     this.cars.set(c.id, c); this.tankId = c.id; this.tankT = 0;
@@ -490,7 +501,7 @@ export class World {
     for (const [lx, ly] of [[T.len / 2, T.wid / 2], [T.len / 2, -T.wid / 2], [-T.len / 2, T.wid / 2], [-T.len / 2, -T.wid / 2], [0, 0]]) {
       const x = car.x + lx * c - ly * s, y = car.y + lx * s + ly * c;
       const m = this.map.mat(x, y);
-      if (m === MAT.BUILDING || m === MAT.WATER) return true;
+      if (m === MAT.BUILDING || m === MAT.WATER || this.map.underDeck(x, y)) return true;
     }
     for (const o of this.cars.values()) if (Math.hypot(o.x - car.x, o.y - car.y) < (T.len + CAR_TYPES[o.t].len) / 2 + 0.5) return true;
     return false;
@@ -553,7 +564,7 @@ export class World {
       const e = { id: this.id(), x: 0, y: 0, a: 0, u, v, side, st: 0, hp: 60, skin: Math.floor(this.R() * 10),
         spd: 1.1 + this.R() * 0.6, fleeT: 0, fx: 0, fy: 0, deadT: 0 };
       const [tx, ty] = this._pedTarget(e, u, v, true);
-      if (this.map.solid(tx, ty) || this.map.water(tx, ty)) continue;
+      if (this.map.solid(tx, ty) || this.map.water(tx, ty) || this.map.underDeck(tx, ty)) continue;
       e.x = tx; e.y = ty;
       this.peds.set(e.id, e);
       return e;
@@ -574,7 +585,7 @@ export class World {
     const T = CAR_TYPES[c.t];
     const x = c.x + s * (T.wid / 2 + 0.6), y = c.y - co * (T.wid / 2 + 0.6);
     const e = { id: this.id(), x, y, a: c.a, u: -1, v: -1, side: 1, st: 1, hp: 60, skin: c.t === CAR.police ? 10 : Math.floor(this.R() * 10),
-      spd: 1.3, fleeT: 8, fx: p.x, fy: p.y, deadT: 0, cop: c.t === CAR.police };
+      spd: 1.3, fleeT: 8, fx: p.x, fy: p.y, deadT: 0, cop: c.t === CAR.police, lv: c.lv | 0, z: c.z || 0 };
     if (!this.map.solid(x, y)) this.peds.set(e.id, e);
     c.vx *= 0.3; c.vy *= 0.3;
   }
@@ -881,9 +892,9 @@ export class World {
     };
     ai.ignore = Math.max(0, (ai.ignore || 0) - dt);
     if (!target) {
-      for (const o of this._carsNear(c.x, c.y)) if (o !== c) check(o.x, o.y, CAR_TYPES[o.t].wid / 2, typeof o.drv === 'number', o);
-      for (const e of this.peds.values()) if (e.st !== 2 && Math.abs(e.x - c.x) < 20 && Math.abs(e.y - c.y) < 20) check(e.x, e.y, 0.4, false, null);
-      for (const p of players) if (p.car < 0 && !p.dead) check(p.x, p.y, 0.4, true, null);
+      for (const o of this._carsNear(c.x, c.y)) if (o !== c && (o.lv | 0) === (c.lv | 0)) check(o.x, o.y, CAR_TYPES[o.t].wid / 2, typeof o.drv === 'number', o);
+      for (const e of this.peds.values()) if (e.st !== 2 && (e.lv | 0) === (c.lv | 0) && Math.abs(e.x - c.x) < 20 && Math.abs(e.y - c.y) < 20) check(e.x, e.y, 0.4, false, null);
+      for (const p of players) if (p.car < 0 && !p.dead && (p.lv | 0) === (c.lv | 0)) check(p.x, p.y, 0.4, true, null);
       // overtake stationary cars (parked / wrecks / long queues)
       const stationary = blocker && Math.hypot(blocker.vx, blocker.vy) < 0.5 && (blocker.drv === null || blocker.wreck || (ai.wait || 0) > 3);
       if (stationary && block < 14) ai.shift = Math.min(2.6, (ai.shift || 0) + dt * 2.5);
@@ -1010,7 +1021,9 @@ export class World {
     if (!e.vx && !e.vy) return;
     const sp = Math.hypot(e.vx, e.vy), f = Math.max(0, 1 - dt * (sp > 6 ? 2.2 : 5));
     const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+    this.map.enter(e);
     if (this.map.solid(nx, ny)) { e.vx *= -0.25; e.vy *= -0.25; } else { e.x = nx; e.y = ny; }
+    this.map.updLevel(e); this.map.leave();
     e.a += (e.va || 0) * dt; e.vx *= f; e.vy *= f; e.va = (e.va || 0) * f;
     if (Math.hypot(e.vx, e.vy) < 0.2) e.vx = e.vy = e.va = 0;
   }
@@ -1027,7 +1040,7 @@ export class World {
     for (const c of nearCars) {
       if (typeof c.drv === 'number' || Math.abs(c.x - e.x) > 8 || Math.abs(c.y - e.y) > 8) continue;
       const sp = Math.hypot(c.vx, c.vy);
-      const hit = circleVsCar(e.x, e.y, 0.35, c);
+      const hit = circleVsCar(e.x, e.y, 0.35, c, e.lv);
       if (hit) {
         if (sp > 6) { this._killPed(e, 'splat', c.vx, c.vy); return; }
         if (sp > 2.5) { this._knockPed(e, c.vx * 0.7, c.vy * 0.7); this.event({ k: 'bump', x: r2(e.x), y: r2(e.y), id: e.id }); return; }
@@ -1037,7 +1050,7 @@ export class World {
     // flee from fast cars heading at us
     if (e.st === 0) for (const c of nearCars) {
       const dx = e.x - c.x, dy = e.y - c.y, d = Math.hypot(dx, dy);
-      if (d < 9 && d > 0.1) {
+      if (d < 9 && d > 0.1 && (c.lv | 0) === (e.lv | 0)) {
         const sp = Math.hypot(c.vx, c.vy);
         if (sp > 7 && (c.vx * dx + c.vy * dy) / (sp * d) > 0.85) {
           // dive sideways out of the car's path (sometimes too late)
@@ -1054,7 +1067,7 @@ export class World {
       const ang = Math.atan2(dy / l, dx / l) + Math.sin(this.time * 2 + e.id) * 0.5;
       e.a = ang;
       if (!moveWalker(e, Math.cos(ang) * 4.6 * dt, Math.sin(ang) * 4.6 * dt, this.map)) { e.fx = e.x + (this.R() - 0.5) * 4; e.fy = e.y + (this.R() - 0.5) * 4; }
-      if (this.map.water(e.x, e.y)) { e.fx = e.x - Math.cos(ang) * 3; e.fy = e.y - Math.sin(ang) * 3; }
+      if (this.map.waterAt(e)) { e.fx = e.x - Math.cos(ang) * 3; e.fy = e.y - Math.sin(ang) * 3; }
       if (e.fleeT <= 0) {
         e.st = 0; const u = g.nearest(e.x, e.y, 60);
         if (u >= 0 && g.adj[u].length) { e.u = u; e.v = u; }
@@ -1122,7 +1135,7 @@ export class World {
     if (b.dead) {
       b.deadT -= dt;
       if (b.deadT <= 0 && !this.roundEnd) {
-        const [x, y] = this._spawnPoint(); Object.assign(b, { x, y, hp: 100, armor: 0, dead: false, ammo: startAmmo(), w: W.pistol });
+        const [x, y] = this._spawnPoint(); Object.assign(b, { x, y, hp: 100, armor: 0, dead: false, ammo: startAmmo(), w: W.pistol, lv: 0, z: 0 });
         ai.t = null; ai.pk = null; ai.wander = null;
       }
       return;
@@ -1135,7 +1148,7 @@ export class World {
     for (const c of this._carsNear(b.x, b.y)) {
       if (typeof c.drv === 'number' && !this.players.get(c.drv)?.bot) continue;
       const sp = Math.hypot(c.vx, c.vy);
-      const h = circleVsCar(b.x, b.y, 0.35, c);
+      const h = circleVsCar(b.x, b.y, 0.35, c, b.lv);
       if (h) { if (sp > 5) this._hurt(b, (sp - 3) * 6, 0); moveWalker(b, h[0] * Math.max(h[2], sp > 5 ? 1.5 : 0), h[1] * Math.max(h[2], sp > 5 ? 1.5 : 0), m); }
     }
     if (b.dead) return;
@@ -1249,7 +1262,7 @@ export class World {
       const step = sp * dt / ml;
       const ox = b.x, oy = b.y;
       moveWalker(b, mx * step, my * step, m, 0.3);
-      if (m.water(b.x, b.y)) { b.x = ox; b.y = oy; ai.wander = null; }
+      if (m.waterAt(b)) { b.x = ox; b.y = oy; ai.wander = null; }
       b.anim = (b.anim + 1) % 1000;
       if (mode !== 'fight') b.a = Math.atan2(my, mx);
     } else b.anim = 0;
@@ -1296,14 +1309,14 @@ export class World {
   }
 
   // ------------------------------------------------------------------ snapshots
-  _carFull(c) { return { id: c.id, t: c.t, col: c.col, x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, cw: c.cw || 0, ca: c.ca || 0 }; }
+  _carFull(c) { return { id: c.id, t: c.t, col: c.col, x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, cw: c.cw || 0, ca: c.ca || 0, lv: c.lv | 0, z: c.z || 0 }; }
 
   snapshotFor(pid) {
     const p = this.players.get(pid); if (!p) return null;
     const R = NET.VIEW_RADIUS, R2 = R * R;
     const inR = (x, y) => (x - p.x) ** 2 + (y - p.y) ** 2 < R2;
     const P = [], C = [], E = [], K = [];
-    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0]);
+    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0, o.lv | 0]);
     for (const pk of this.pickups.values()) if (pk.t <= 0 && inR(pk.x, pk.y)) K.push([pk.id, pk.k, pk.x, pk.y]);
     const X = [], Mi = [], O = [];
     for (const [id, k] of this.knocked) if (inR(k.x, k.y)) X.push([id, r2(k.x), r2(k.y), r2(k.a)]);
@@ -1312,10 +1325,10 @@ export class World {
     for (const c of this.cars.values()) {
       if (!inR(c.x, c.y)) continue;
       const drv = c.drv === null ? 0 : c.drv === 'ai' ? 1 : 2;
-      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0) | (c.up ? 64 : 0);
+      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0) | (c.up ? 64 : 0) | (c.lv ? 128 : 0);
       C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0, c.ta != null ? r2(c.ta) : 0]);
     }
-    for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin]);
+    for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin, e.lv | 0]);
     return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E, K, X, Mi, O, fl: this.fragLimit, re: this.roundEnd ? r2(this.roundEnd - this.time) : 0 };
   }
 
