@@ -1,6 +1,6 @@
 // Autoplay: an AI that plays the game for you (demo / spectator mode).
 // Loop: find a car → steal it → drive a long route through the city → stop & get out
-// → (sometimes) cause trouble → find the next car. Also cycles the weather to show it off.
+// → (sometimes) cause trouble → find the next car.
 import { CAR_TYPES, CAR, MAT, clamp, angDiff } from '../shared/constants.js';
 import { astar } from '../shared/map.js';
 import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR } from '../shared/weapons.js';
@@ -45,7 +45,6 @@ export class Autopilot {
 
   update(dt) {
     this.weatherT -= dt;
-    if (this.weatherT <= 0) { this.weatherT = 40; this.g.link.send({ type: 'cmd', weather: 1 }); }
   }
 
   // ------------------------------------------------------------ on foot
@@ -90,7 +89,7 @@ export class Autopilot {
     // on-foot watchdog: no progress in 3 s → give up on this car
     this.fT = (this.fT || 0) + dt;
     if (this.fT > 3) {
-      if (this.fx !== undefined && Math.hypot(me.x - this.fx, me.y - this.fy) < 1.5 && this.targetId != null) { this.skip.add(this.targetId); this.targetId = null; this.wiggle = 1; }
+      if (this.fx !== undefined && Math.hypot(me.x - this.fx, me.y - this.fy) < 1.5) { if (this.targetId != null) this.skip.add(this.targetId); this.targetId = null; this.wiggle = 1.2; this.flow = null; }
       this.fT = 0; this.fx = me.x; this.fy = me.y;
     }
     if (this.wiggle > 0) { this.wiggle -= dt; const a = this.g.time * 3; return { mx: Math.cos(a), my: Math.sin(a), run: true }; }

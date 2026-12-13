@@ -20,9 +20,9 @@ function vnoise(x, y) {
 function ihash(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
-// ambient light keyframes for a Swedish December day (sunrise ~8:45, sunset ~14:50)
-const AMB = [[0, [38, 46, 96]], [7.2, [46, 54, 104]], [8.3, [170, 120, 130]], [9.3, [236, 226, 222]], [13.6, [240, 228, 214]],
-  [14.6, [255, 160, 110]], [15.5, [110, 84, 136]], [16.5, [52, 60, 116]], [24, [38, 46, 96]]];
+// ambient light keyframes for a Västerås midsummer day (sunrise ~3:45, sunset ~22:00, light nights)
+const AMB = [[0, [70, 78, 132]], [2.6, [84, 86, 140]], [3.6, [214, 150, 132]], [4.8, [240, 226, 212]], [7, [252, 246, 232]],
+  [19, [255, 246, 228]], [21.2, [255, 184, 128]], [22.2, [176, 120, 150]], [23.2, [92, 92, 146]], [24, [70, 78, 132]]];
 export function ambientAt(h) {
   for (let i = 0; i < AMB.length - 1; i++) {
     const [h0, c0] = AMB[i], [h1, c1] = AMB[i + 1];
@@ -363,9 +363,9 @@ export class Renderer {
     const ambLum = (amb[0] * 0.3 + amb[1] * 0.55 + amb[2] * 0.15) / 255;
     const night = clamp((0.75 - ambLum) / 0.5, 0, 1);
     this.night = night;
-    const litFrac = v.clock >= 15 && v.clock < 23 ? 0.5 : v.clock >= 23 || v.clock < 6 ? 0.14 : v.clock < 9 ? 0.35 : 0.05;
+    const litFrac = v.clock >= 21 || v.clock < 1 ? 0.45 : v.clock < 4 ? 0.14 : v.clock < 7 ? 0.25 : 0.04;
     const ambK = amb.map(c => c / 255);
-    const sunUp = clamp((v.clock - 8.6) / 6.2, 0, 1); // 0..1 across daylight
+    const sunUp = clamp((v.clock - 3.8) / 18.2, 0, 1); // 0..1 across the long summer day
     const sunStr = v.weather === 'clear' ? Math.sin(sunUp * Math.PI) : v.weather === 'cloudy' ? Math.sin(sunUp * Math.PI) * 0.4 : 0;
 
     // ---- ground
@@ -516,11 +516,11 @@ export class Renderer {
         px = x => (x - camX) * S * k + W / 2; py = y => (y - camY) * S * k + H / 2; pS = S * k; return true;
       };
       const on = o => (o.lv ? 1 : 0) === L1;
-      for (const e of v.peds) if (e.st === 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py);
+      for (const e of v.peds) if (e.st === 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py, pS);
       for (const c of v.cars) if (on(c) && inView(c.x, c.y, 14) && at(c)) this._drawCar(c, px, py, pS);
-      for (const e of v.peds) if (e.st !== 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py);
-      for (const p of v.players) if (!p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color }, px, py);
-      for (const p of v.players) if (p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, st: 2, shirt: p.color }, px, py);
+      for (const e of v.peds) if (e.st !== 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py, pS);
+      for (const p of v.players) if (!p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color }, px, py, pS);
+      for (const p of v.players) if (p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, st: 2, shirt: p.color }, px, py, pS);
     };
     drawEnts(0);
     const decks = [];
@@ -866,6 +866,10 @@ export class Renderer {
       // girder side (the underside edge seen in perspective), then the deck surface
       ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#77777e'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -1.1); ctx.stroke();
       ctx.strokeStyle = d.k === 2 ? '#3a342e' : '#5e5e66'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -0.15); ctx.stroke();
+      // where this deck joins another one up in the air, round off the joint so no wedge-shaped gap shows
+      const joint = (i, r, col) => { if (d.z[i] < 0.5) return; const [X, Y] = P(p[2 * i], p[2 * i + 1], d.z[i]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, r * S * kt, 0, 6.283); ctx.fill(); };
+      const surf = d.k === 2 ? mix([104, 92, 78], snow * 0.7) : d.k === 1 ? mix([142, 124, 100], snow * 0.8) : mix([64, 65, 71], snow * 0.55);
+      joint(0, d.k === 2 ? hw : d.w, surf); joint(n - 1, d.k === 2 ? hw : d.w, surf);
       if (d.k === 2) {
         ctx.strokeStyle = mix([104, 92, 78], snow * 0.7); ctx.lineWidth = d.w * 2 * S * kt; path(d, 1, 0); ctx.stroke();
         ctx.strokeStyle = '#4a3a2e'; ctx.setLineDash([1, 2]); ctx.lineWidth = 2.6 * S * kt; path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]);
@@ -917,11 +921,14 @@ export class Renderer {
     ctx.restore();
   }
 
-  _drawPed(e, tx, ty) {
+  // People are drawn to scale with the cars: about 0.9 m across the shoulders and arms
+  // (the 9 px sprite spans 7 px of that), so a car is roughly five people long.
+  _drawPed(e, tx, ty, S = this.cam.S) {
     const ctx = this.ctx, X = Math.round(tx(e.x)), Y = Math.round(ty(e.y));
     const frame = e.st === 2 || e.st === 4 ? 3 : e.anim ? 1 + ((e.anim >> 2) & 1) : 0;
     const sp = pedSprite(e.skin, frame, e.shirt);
-    ctx.save(); ctx.translate(X, Y); ctx.rotate(e.a);
+    const k = clamp(S * 0.9 / 7, 0.35, 1.2);
+    ctx.save(); ctx.translate(X, Y); ctx.rotate(e.a); ctx.scale(k, k);
     if (e.st !== 2) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3, -2, 7, 6); }
     ctx.drawImage(sp, -4.5, -4.5); ctx.restore();
   }

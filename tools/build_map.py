@@ -202,6 +202,60 @@ def piece_rows(rows):
 
 all_roads = piece_rows(roads)
 all_rails = piece_rows(rails)
+
+# ---- join bridge structures: real interchanges (Emausmotet, Rocklundamotet...) sit on embankments, but
+# the data only flags the spans. Ground road stretches of <= 100 m that link two bridge ends are raised
+# too (a roundabout stays up all the way round), and roads joining a raised junction get a ramp.
+import heapq
+nk = lambda p: (round(p[0] * 2), round(p[1] * 2))
+def elev_ends(pieces):
+    c = collections.Counter()
+    for r in pieces:
+        if r['lv']: cs = r['geom'].coords; c[nk(cs[0])] += 1; c[nk(cs[-1])] += 1
+    return c
+car_pieces = [r for r in all_roads if r['class'] in CAR]
+adjn = collections.defaultdict(list)
+for i, r in enumerate(car_pieces):
+    if r['lv']: continue
+    cs = r['geom'].coords; a, b = nk(cs[0]), nk(cs[-1]); L = r['geom'].length
+    adjn[a].append((b, L, i)); adjn[b].append((a, L, i))
+ec = elev_ends(car_pieces)
+raised = 0
+for src in [k for k, n in ec.items() if n == 1]:
+    dist = {src: 0}; prev = {}; hq = [(0, src)]; hit = None
+    while hq:
+        d, u = heapq.heappop(hq)
+        if d > dist.get(u, 1e9): continue
+        if u != src and ec.get(u, 0): hit = u; break
+        for v, L, i in adjn[u]:
+            nd = d + L
+            if nd <= 100 and nd < dist.get(v, 1e9): dist[v] = nd; prev[v] = (u, i); heapq.heappush(hq, (nd, v))
+    if hit is None or hit == src: continue
+    u = hit
+    while u != src:
+        u0, i = prev[u]
+        if not car_pieces[i]['lv']: car_pieces[i]['lv'] = 1; car_pieces[i]['ext'] = (0, 0); raised += 1
+        u = u0
+# ramps for any road (cars or feet) that meets a raised junction
+ec = elev_ends(all_roads)
+newp = []; ramps = 0
+for r in all_roads:
+    if r['lv'] or r['class'] not in ROADW: newp.append(r); continue
+    g = r['geom']; L = g.length; cs = g.coords
+    up0 = ec.get(nk(cs[0]), 0) >= 2; up1 = ec.get(nk(cs[-1]), 0) >= 2
+    if not (up0 or up1): newp.append(r); continue
+    RL = 34.0
+    if up0 and up1 or L <= RL * 1.2:
+        q = dict(r); q['lv'] = 1; q['ext'] = (0 if up0 else L / 2, 0 if up1 else L / 2); newp.append(q); ramps += 1; continue
+    if up0:
+        q = dict(r); q['geom'] = substring(g, 0, RL); q['lv'] = 1; q['ext'] = (0, RL)
+        rest = dict(r); rest['geom'] = substring(g, RL, L)
+    else:
+        q = dict(r); q['geom'] = substring(g, L - RL, L); q['lv'] = 1; q['ext'] = (RL, 0)
+        rest = dict(r); rest['geom'] = substring(g, 0, L - RL)
+    newp += [q, rest]; ramps += 1
+all_roads = newp
+print('raised connectors', raised, 'junction ramps', ramps)
 roads = [r for r in all_roads if not r['lv']]          # ground pieces: rasterised as before
 rails = [r for r in all_rails if not r['lv']]
 for s in rails:
@@ -412,19 +466,36 @@ endk = lambda p: (round(p[0] * 2), round(p[1] * 2))
 ends = collections.Counter()
 for r in bpieces:
     cs = r['geom'].coords; ends[(endk(cs[0]), r['class'] == '_rail')] += 1; ends[(endk(cs[-1]), r['class'] == '_rail')] += 1
+# pieces that join end to end form one structure and share its height
+par = list(range(len(bpieces)))
+def find(i):
+    while par[i] != i: par[i] = par[par[i]]; i = par[i]
+    return i
+byend = collections.defaultdict(list)
+for i, r in enumerate(bpieces):
+    cs = r['geom'].coords
+    for e in (endk(cs[0]), endk(cs[-1])): byend[(e, r['class'] == '_rail')].append(i)
+for lst in byend.values():
+    for j in lst[1:]: par[find(j)] = find(lst[0])
+def piece_h(r):
+    g = r['geom']
+    over = any(g.crosses(under_geoms[i]) for i in under_tree.query(g))
+    return (6.5 if over else 4.0) * r['lv'], over
+clH = collections.defaultdict(float); clOver = collections.defaultdict(bool); clLen = collections.defaultdict(float)
+for i, r in enumerate(bpieces):
+    h, o = piece_h(r); c = find(i); clH[c] = max(clH[c], h); clOver[c] |= o; clLen[c] += r['geom'].length
 decks = []
-for r in bpieces:
+for bi, r in enumerate(bpieces):
     g = r['geom']; L = g.length
     rail = r['class'] == '_rail'
     if not g.intersects(clip): continue
     cs = list(g.coords)
     a0 = ends[(endk(cs[0]), rail)] == 1; a1 = ends[(endk(cs[-1]), rail)] == 1  # anchored on the ground?
-    over = any(g.crosses(under_geoms[i]) for i in under_tree.query(g))
-    lv = r['lv']; ea, eb = r['ext']
-    H = (6.5 if over else 4.0) * lv
+    lv = r['lv']; ea, eb = r['ext']; cl = find(bi); over = clOver[cl]
+    H = clH[cl]
     core = max(1.0, L - ea - eb)
     span = core if (a0 and a1) else core * 2
-    if not over: H = min(H, max(1.2, (span + ea + eb) * 0.12))
+    if not over: H = min(H, max(1.2, clLen[cl] * 0.12))
     Rin = min(14.0, 0.3 * span)
     R0 = max(ea, Rin, H / 0.3); R1 = max(eb, Rin, H / 0.3)  # keep ramps at or below a 30 % grade
     if a0 and a1 and R0 + R1 > L: f = L / (R0 + R1); R0 *= f; R1 *= f

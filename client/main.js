@@ -33,7 +33,7 @@ class Game {
     this.killed = new Set();
     this.tracks = new Map();
     this.view = { cars: [], peds: [], players: [] };
-    this.weather = 'snow'; this.wi = 0.6; this.snow = 0.7; this.clock = 13.2;
+    this.weather = 'clear'; this.wi = 0; this.snow = 0; this.clock = 14.5;
     this.lastStreet = null; this.pendingEnter = false; this.bigMap = false;
     this.pilot = new Autopilot(this); this.auto = false;
     $('autobtn').onclick = () => this.setAuto(!this.auto);
@@ -328,7 +328,6 @@ class Game {
       if (Math.abs(k.vx) + Math.abs(k.vy) < 0.1) k.vx = k.vy = 0;
     }
     this.winT = Math.max(0, this.winT - dt);
-    if (this.hit('KeyN')) this.link.send({ type: 'cmd', weather: 1 });
     if (this.hit('KeyT')) this.link.send({ type: 'cmd', time: 1 });
     if (this.hit('KeyK')) this.toast(A.toggle() ? 'Sound off' : 'Sound on', 1.2);
     if (this.hit('KeyM')) { this.bigMap = !this.bigMap; $('bigmap').style.display = this.bigMap ? 'block' : 'none'; }
@@ -362,7 +361,7 @@ class Game {
     if (hold) { cx = lerp(cx, hold.x, 0.75); cy = lerp(cy, hold.y, 0.75); }
     const k = Math.min(1, dt * (hold ? 1.5 : 4));
     this.cam.x += (cx - this.cam.x) * k; this.cam.y += (cy - this.cam.y) * k;
-    const zt = hold ? hold.z : me.car ? 1 - clamp((sp - 6) / 40, 0, 1) * 0.38 : 1.12;
+    const zt = hold ? hold.z : me.car ? 1 - clamp((sp - 8) / 50, 0, 1) * 0.4 : 1.5;
     this.cam.z += (zt - this.cam.z) * Math.min(1, dt * 1.5);
 
     // audio
@@ -395,7 +394,7 @@ class Game {
     }
     const l = Math.hypot(mx, my);
     const inWater = map.waterAt(me);
-    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 7 : 4.2;
+    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 9.5 : 7; // runs by default, Shift sprints
     if (l) {
       mx /= l; my /= l;
       moveWalker(me, mx * speed * dt, my * speed * dt, map);
@@ -717,7 +716,7 @@ class Game {
       }
     }
     // fire / explosion
-    if (c.hp <= 0 && !c.burnT) { c.burnT = 3; this.toast('Car on fire - get out! [E]', 2); }
+    if (c.hp <= 0 && !c.burnT) { c.burnT = 7; this.toast('Car on fire - get out! [E]', 3); }
     if (c.burnT) {
       c.burnT -= dt;
       if (Math.random() < 0.8) { R.fire(c.x, c.y); R.smoke(c.x, c.y, true); }
@@ -727,7 +726,7 @@ class Game {
         this._damage(200, 0);
         return;
       }
-    } else if (c.hp < 35 && Math.random() < 0.3) R.smoke(c.x + Math.cos(c.a) * T.len / 2.5, c.y + Math.sin(c.a) * T.len / 2.5);
+    } else if (c.hp < T.hp * 0.3 && Math.random() < 0.3) R.smoke(c.x + Math.cos(c.a) * T.len / 2.5, c.y + Math.sin(c.a) * T.len / 2.5);
     if (this.hit('KeyG') && c.t === CAR.police) { c.siren = !c.siren; }
     if (this.hit('KeyQ') || (ap && ap.horn)) { this.audio.horn(1); this.link.send({ type: 'horn' }); }
     me.x = c.x; me.y = c.y; me.a = c.a; me.lv = c.lv | 0; me.z = c.z || 0;
@@ -856,7 +855,7 @@ class Game {
     const cars = v.cars.slice();
     if (me.car) {
       const c = me.car;
-      cars.push({ ...c, lit: true, burning: !!c.burnT, smoking: c.hp < 35, wreck: false, drv: 2 });
+      cars.push({ ...c, lit: true, burning: !!c.burnT, smoking: c.hp < CAR_TYPES[c.t].hp * 0.3, wreck: false, drv: 2 });
     }
     const players = v.players.slice();
     players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, dead: me.dead, name: this.name, color: me.color, isMe: true, lv: me.lv | 0, z: me.z || 0 });

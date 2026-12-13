@@ -13,6 +13,8 @@ export const WEAPONS = [
   { key: 'grenade', name: 'GRENADES',        kind: 'proj', proj: 'grenade', rate: 0.8, dmg: 120, radius: 6,   speed: 17, fuse: 1.7, pickup: 8, color: '#8aff5a' },
   { key: 'molotov', name: 'MOLOTOVS',        kind: 'proj', proj: 'molotov', rate: 0.8, dmg: 80,  radius: 4.5, speed: 15, pickup: 8, color: '#ffb347' },
 ];
+// How hard each kind of weapon hits a car body: guns barely dent it, explosives wreck it.
+export const CAR_DMG = { melee: 0.04, bullet: 0.18, electro: 0.18, flame: 0.35, proj: 1 };
 export const W = Object.fromEntries(WEAPONS.map((w, i) => [w.key, i]));
 // pickup kinds: 0..8 weapons (0 unused), 9 health, 10 armour
 export const PICK_HEALTH = 9, PICK_ARMOR = 10;

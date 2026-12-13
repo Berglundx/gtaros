@@ -3,7 +3,7 @@
 import { CAR_TYPES, CAR, CAR_COLORS, NET, DAY_LENGTH, WEATHER, clamp, angDiff, mulberry32, MAT } from './constants.js';
 import { stepCar, collideCars, moveWalker, carCircles, circleVsCar } from './physics.js';
 import { astar } from './map.js';
-import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, startAmmo, makeProjectile, stepProjectile, projSpec } from './weapons.js';
+import { CAR_DMG, WEAPONS, W, PICK_HEALTH, PICK_ARMOR, startAmmo, makeProjectile, stepProjectile, projSpec } from './weapons.js';
 import { PROP, PROP_INFO } from './props.js';
 import { CAR_WEAPONS } from './shops.js';
 const CW = Object.fromEntries(CAR_WEAPONS.map((w, i) => [w ? w.key : '', i]));
@@ -27,9 +27,9 @@ export class World {
     this.nextId = 1;
     this.time = 0;
     this.tickN = 0;
-    this.clock = 13.2;                 // game hour (0-24); early afternoon, sunset soon (December)
-    this.weather = { k: 'snow', i: 0.5, next: 200 };
-    this.snow = 0.4;                   // ground snow cover 0..1 (December in Västerås)
+    this.clock = 14.5;                 // game hour (0-24); a Swedish summer afternoon
+    this.weather = { k: 'clear', i: 0, next: 1e9 };
+    this.snow = 0;                     // summer: no snow, no weather
     this.events = [];
     this._spawnParkedCars();
     // weapons & deathmatch
@@ -139,7 +139,7 @@ export class World {
             Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av,
               hp: clamp(+msg.car.hp, -50, CAR_TYPES[c.t].hp), ta: +msg.car.ta || c.a, siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false,
               roll: +msg.car.rl || 0, up: !!msg.car.up, ca: clamp(msg.car.ca | 0, 0, c.ca || 0), lv: msg.car.lv ? 1 : 0, z: +msg.car.z || 0 });
-            if (c.hp <= 0 && !c.burn && !c.wreck && !c.sunk) c.burn = 4;
+            if (c.hp <= 0 && !c.burn && !c.wreck && !c.sunk) c.burn = 7;
           }
         }
         break;
@@ -166,7 +166,7 @@ export class World {
         const c = this.cars.get(p.car);
         if (c && c.drv === pid) {
           if (msg.car) Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av, hp: +msg.car.hp, up: !!msg.car.up, roll: msg.car.up ? Math.PI : 0, ca: clamp(msg.car.ca | 0, 0, c.ca || 0), lv: msg.car.lv ? 1 : 0, z: +msg.car.z || 0 });
-          if (c.up && !c.burn && !c.wreck) c.burn = 3.5;
+          if (c.up && !c.burn && !c.wreck) c.burn = 7;
           c.drv = null; c.siren = false; c.brake = false;
           this.event({ k: 'door', x: c.x, y: c.y });
         }
@@ -277,7 +277,6 @@ export class World {
       }
       case 'horn': this.event({ k: 'horn', x: p.x, y: p.y, id: p.car }); this._panic(p.x, p.y, 12, true); break;
       case 'cmd': {
-        if (msg.weather) { const i = (WEATHER.indexOf(this.weather.k) + 1) % WEATHER.length; this.setWeather(WEATHER[i]); }
         if (msg.time) this.clock = (this.clock + msg.time + 24) % 24;
         break;
       }
@@ -310,10 +309,11 @@ export class World {
         dmg = 160;
         if (typeof c.drv !== 'number') { c.vx += (+h.vx || 0) * 0.5; c.vy += (+h.vy || 0) * 0.5; this._flipCar(c, 0.5); }
       }
-      if (typeof c.drv === 'number' && c.drv !== p.id) { this.send(c.drv, { type: 'dmg', car: true, amount: dmg * 0.4 * arm, by: p.id }); return; }
-      c.hp -= dmg * 0.4 * arm;
+      const cd = dmg * (h.how === 'crush' ? 1 : CAR_DMG[kind] ?? 0.12) * arm;
+      if (typeof c.drv === 'number' && c.drv !== p.id) { this.send(c.drv, { type: 'dmg', car: true, amount: cd, by: p.id }); return; }
+      c.hp -= cd;
       if (c.drv === 'ai' && c.ai) { c.ai.panic = 8; }
-      if (c.hp <= 0 && !c.burn) c.burn = 3 + this.R() * 2;
+      if (c.hp <= 0 && !c.burn) c.burn = 7 + this.R() * 3; // burns for a while before it blows
       if (c.t === CAR.police) this._crime(p, 1);
     } else if (h.k === 'player') {
       const o = this.players.get(h.id);
@@ -329,7 +329,7 @@ export class World {
 
   // Damage any player: bots are simulated here, humans own their health on the client.
   _hurt(o, dmg, by, toCar = false) {
-    if (!o.bot) { const inCar = toCar && o.car >= 0; this.send(o.id, { type: 'dmg', amount: inCar ? dmg * 0.45 : dmg, by, car: inCar }); return; }
+    if (!o.bot) { const inCar = toCar && o.car >= 0; this.send(o.id, { type: 'dmg', amount: inCar ? dmg * 0.18 : dmg, by, car: inCar }); return; }
     if (o.dead || this.roundEnd) return;
     const ab = Math.min(o.armor, dmg * 0.6); o.armor -= ab; dmg -= ab;
     o.hp -= dmg;
@@ -399,7 +399,7 @@ export class World {
         const f = 1 - d / (R + 1.5);
         o.hp -= w.dmg * 1.2 * f * (CAR_TYPES[o.t].armor || 1); o.parked = false;
         const k = 8 * f / (d || 1); o.vx += (o.x - x) * k; o.vy += (o.y - y) * k; o.av += (this.R() - 0.5) * 4;
-        if (o.hp <= 0 && !o.burn) o.burn = 0.4 + this.R() * 0.8;
+        if (o.hp <= 0 && !o.burn) o.burn = 3 + this.R() * 2;
         if (f > 0.3) this._flipCar(o, f);
       }
     }
@@ -685,7 +685,7 @@ export class World {
         c.roll += c.rollV * dt; c.vx *= 1 - 1.2 * dt; c.vy *= 1 - 1.2 * dt;
         if (c.roll >= c.rollTo) {
           c.rollV = 0; c.hp -= 30;
-          if (c.rollTo === Math.PI) { c.roll = Math.PI; c.up = true; if (c.drv === 'ai') c.drv = null; c.ai = null; if (!c.burn && !c.wreck) c.burn = 4 + this.R() * 2; }
+          if (c.rollTo === Math.PI) { c.roll = Math.PI; c.up = true; if (c.drv === 'ai') c.drv = null; c.ai = null; if (!c.burn && !c.wreck) c.burn = 7 + this.R() * 3; }
           else c.roll = 0;
           this.event({ k: 'crash', x: r2(c.x), y: r2(c.y), s: 14 });
         }
@@ -704,7 +704,7 @@ export class World {
       }
       // oil slicks make AI cars spin out
       for (const o of this.oils) if (Math.abs(o.x - c.x) < 2.6 && Math.abs(o.y - c.y) < 2.6 && csp > 4) { c.av += (this.R() - 0.5) * 30 * dt; c.vx *= 1 - 0.3 * dt; if (c.ai) c.ai.panic = 2; }
-      if (res.impact > 6) { c.hp -= (res.impact - 6) * 3; if (c.hp <= 0 && !c.burn && !c.wreck) c.burn = 2.5; }
+      if (res.impact > 6) { c.hp -= (res.impact - 6) * 3; if (c.hp <= 0 && !c.burn && !c.wreck) c.burn = 7; }
       c.brake = inp.th < 0 || (inp.th === 0 && c.drv === 'ai');
       if (c.drv === null && !moving) c.parked = true;
     }
@@ -721,8 +721,8 @@ export class World {
         if (imp > 0 && bMovable) b.parked = false;
         if (imp > 8) {
           a.hp -= (imp - 8) * 2; if (bMovable) b.hp -= (imp - 8) * 2;
-          if (a.hp <= 0 && !a.burn && !a.wreck) a.burn = 2.5;
-          if (bMovable && b.hp <= 0 && !b.burn && !b.wreck) b.burn = 2.5;
+          if (a.hp <= 0 && !a.burn && !a.wreck) a.burn = 7;
+          if (bMovable && b.hp <= 0 && !b.burn && !b.wreck) b.burn = 7;
           if (imp > 17 && this.R() < 0.35) this._flipCar(this.R() < 0.5 || !bMovable ? a : b, imp / 30);
           this.event({ k: 'crash', x: r2(a.x), y: r2(a.y), s: r2(imp) });
         }
@@ -751,16 +751,8 @@ export class World {
   }
 
   _weather(dt) {
-    const w = this.weather;
-    w.next -= dt;
-    if (w.next <= 0) {
-      const opts = ['clear', 'clear', 'cloudy', 'rain', 'storm', 'snow', 'snow', 'fog'];
-      this.setWeather(opts[Math.floor(this.R() * opts.length)]);
-    }
-    const target = w.k === 'snow' ? 1 : (w.k === 'rain' || w.k === 'storm') ? 0 : this.snow;
-    const rate = w.k === 'snow' ? 1 / 120 : (w.k === 'rain' || w.k === 'storm') ? 1 / 60 : 1 / 600;
-    this.snow += clamp(target - this.snow, -rate * dt, rate * dt);
-    if (w.k === 'clear' && this.clock > 10 && this.clock < 16) this.snow = Math.max(0, this.snow - dt / 900);
+    // summer in Västerås: always clear, never snow
+    this.weather.k = 'clear'; this.weather.i = 0; this.snow = 0;
   }
 
   _population(players) {
@@ -868,7 +860,7 @@ export class World {
       }
       // speed by road width and upcoming corner
       const w = (g.adj[ai.u].find(e => e[0] === ai.v) || [0, 7])[1];
-      desired = w >= 11 ? 14 : w >= 9 ? 12.5 : 9.5;
+      desired = w >= 11 ? 17 : w >= 9 ? 15 : 11.5;
       if (c.t === CAR.bus) desired = Math.min(desired, 10);
       const dx2 = g.x(ai.w) - g.x(ai.v), dy2 = g.y(ai.w) - g.y(ai.v);
       const turn = Math.abs(angDiff(Math.atan2(dy, dx), Math.atan2(dy2, dx2)));
@@ -1110,7 +1102,7 @@ export class World {
       if (d < R) {
         o.hp -= 70 * (1 - d / R); o.parked = false;
         const k = 9 * (1 - d / R) / (d || 1); o.vx += (o.x - c.x) * k; o.vy += (o.y - c.y) * k; o.av += (this.R() - 0.5) * 4;
-        if (o.hp <= 0 && !o.burn && !o.wreck) o.burn = 0.6 + this.R();
+        if (o.hp <= 0 && !o.burn && !o.wreck) o.burn = 3 + this.R() * 2;
         if (d < R * 0.6) this._flipCar(o, 1 - d / R);
       }
     }
@@ -1325,7 +1317,7 @@ export class World {
     for (const c of this.cars.values()) {
       if (!inR(c.x, c.y)) continue;
       const drv = c.drv === null ? 0 : c.drv === 'ai' ? 1 : 2;
-      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0) | (c.up ? 64 : 0) | (c.lv ? 128 : 0);
+      const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < CAR_TYPES[c.t].hp * 0.3 ? 32 : 0) | (c.up ? 64 : 0) | (c.lv ? 128 : 0);
       C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0, c.ta != null ? r2(c.ta) : 0]);
     }
     for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin, e.lv | 0]);

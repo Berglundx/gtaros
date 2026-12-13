@@ -20,8 +20,7 @@ and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on
 `BOTS=3` sets how many bots join (default 3), and `FRAG_LIMIT=10` sets the score that wins a round.
 
 **WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
-flees the police, picks up weapons, hunts the other players, buys car guns at the workshops and
-cycles the weather. **Tap or click the screen** during autoplay to jump to a random place: usually
+flees the police, picks up weapons, hunts the other players, buys car guns at the workshops. **Tap or click the screen** during autoplay to jump to a random place: usually
 a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget, Gideonsberg, Ramström on Brandthovdagatan…), sometimes a random street.
 Tap **STOP AUTOPLAY** or press a movement key to take over.
 
@@ -34,7 +33,7 @@ hosted anywhere.
 | Key | Action |
 | --- | --- |
 | WASD / arrows | walk / drive |
-| Shift | run |
+| Shift | sprint (you run by default) |
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
 | F / Ctrl / left click | shoot (mouse aims on foot) / fire the car's weapon |
@@ -44,7 +43,6 @@ hosted anywhere.
 | G | siren (in a police car) |
 | M | city map |
 | Tab | player list |
-| N | change weather (for everyone on the server) |
 | T | skip one hour |
 | K | sound on/off |
 | P | autoplay on/off (the AI plays for you) |
@@ -68,14 +66,13 @@ hosted anywhere.
 - **Pseudo-3D pixel art**: buildings are extruded with perspective like the classic top-down
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
   generated pixel by pixel from the map.
-- **Lighting & glow**: a December day/night cycle (sunset ~14:45, long nights) with a lightmap
+- **Lighting & glow**: a Västerås midsummer day/night cycle (sun up ~03:45 to ~22:00, short bright nights) with a lightmap
   for 9,000 street lamps, tail and brake lights, police lightbars, fire and explosions. Headlights
   are raycast through the city: the beams light the street up to 45 m ahead, stop at buildings
-  and splash onto the walls they hit, and show as haze in fog, rain and snow. Lit windows spill
+  and splash onto the walls they hit, and show as a faint haze. Lit windows spill
   warm light onto the pavement. Lamps, windows, neon and lights feed a two-pass bloom.
-- **Weather**: snow that settles on streets and roofs and records tyre tracks and footprints,
-  rain with wet reflective asphalt and puddles, thunderstorms with lightning, and fog rolling over
-  the city. Snow also makes the cars slide.
+- **Summer**: it's always clear summer weather, with green parks, sun shadows that swing round
+  through the long day and slow cloud shadows.
 - **Pedestrians**: run them over like in the old games. At speed the body is thrown down the street
   in a spray of blood and you leave red tyre tracks; a slow bump knocks them over and they get back
   up and run. Several in a row score DOUBLE SPLAT, TRIPLE SPLAT… up to CARNAGE with cash bonuses.
@@ -111,7 +108,11 @@ in the city (a new place every game): it
   props respawn when nobody is around.
 - **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or hitting a lamp
   post at speed. A car that lands on its roof catches fire, and any car that takes too much damage
-  burns for a few seconds and then explodes, which can set off a chain reaction.
+  catches fire and burns for 7–10 seconds before it explodes (time to bail out), which can set off
+  a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
+  shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are
+  quick: a Saab 900 Turbo tops out around 250 km/h.
+- **Scale**: pedestrians are drawn at real size next to the cars (a car is about five people long).
 - **Drive-in workshops** at their real addresses: stop on a glowing pad to buy car upgrades:
 
   | Workshop | Address | Fits | Price |

@@ -27,6 +27,12 @@ export const CAR_TYPES = [
   { key: 'tractor', name: 'Volvo BM Traktor', style: 'tractor', len: 4.0, wid: 2.1,  accel: 4.5, brake: 16, maxSpeed: 11, grip: 9.5, turn: 2.0, mass: 3.0, hp: 260, w: 0.5, rare: 1, offroad: 1, parkedOnly: 1 },
   { key: 'tank',    name: 'Stridsvagn 122',   style: 'tank',    len: 7.7, wid: 3.7,  accel: 5,  brake: 18, maxSpeed: 17, grip: 12,  turn: 1.4, mass: 12,  hp: 2000, w: 0, offroad: 1, noFlip: 1, armor: 0.1, cannon: 1 },
 ];
+// Tuning: everyday cars are quicker and much tougher than the table above (bullets alone take a while)
+for (const t of CAR_TYPES) {
+  if (t.cannon) continue;
+  if (t.key !== 'epa' && t.key !== 'tractor') { t.maxSpeed = Math.round(t.maxSpeed * 1.3); t.accel = +(t.accel * 1.35).toFixed(1); t.brake = Math.round(t.brake * 1.15); }
+  t.hp = Math.round(t.hp * 1.8);
+}
 export const CAR = Object.fromEntries(CAR_TYPES.map((t, i) => [t.key, i]));
 
 export const CAR_COLORS = [
