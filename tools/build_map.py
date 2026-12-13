@@ -279,6 +279,38 @@ def build_graph(segs_, classes, want_oneway):
             if a == b: continue
             if ow >= 0: adj[a][b] = w
             if ow <= 0: adj[b][a] = w
+    # one-way data can create pockets you can enter but never leave: make roads outside the
+    # largest strongly connected component two-way
+    if want_oneway:
+        n = len(nodes)
+        order, vis = [], [False] * n
+        for s0 in range(n):
+            if vis[s0]: continue
+            vis[s0] = True; st = [(s0, iter(adj[s0]))]
+            while st:
+                v, it = st[-1]
+                nxt = next(it, None)
+                if nxt is None: order.append(v); st.pop()
+                elif not vis[nxt]: vis[nxt] = True; st.append((nxt, iter(adj[nxt])))
+        radj_ = [[] for _ in range(n)]
+        for a_, nb in enumerate(adj):
+            for b_ in nb: radj_[b_].append(a_)
+        comp = [-1] * n; sizes = []
+        for s0 in reversed(order):
+            if comp[s0] >= 0: continue
+            c_ = len(sizes); comp[s0] = c_; st = [s0]; sz = 0
+            while st:
+                v = st.pop(); sz += 1
+                for m_ in radj_[v]:
+                    if comp[m_] < 0: comp[m_] = c_; st.append(m_)
+            sizes.append(sz)
+        big = max(range(len(sizes)), key=lambda i: sizes[i])
+        fixed = 0
+        for a_ in range(n):
+            for b_, w_ in list(adj[a_].items()):
+                if (comp[a_] != big or comp[b_] != big) and a_ not in adj[b_]:
+                    adj[b_][a_] = w_; fixed += 1
+        print('two-way fixes', fixed)
     # keep largest weakly connected component
     und = collections.defaultdict(set)
     for a, nb in enumerate(adj):

@@ -142,23 +142,28 @@ function prepGraph(g) {
   };
 }
 
-// A* on a graph from node a to node b. Returns node list or null.
-export function astar(g, a, b, maxIter = 6000) {
+// A* on a graph from node a to node b (binary heap). Returns node list or null.
+export function astar(g, a, b, maxIter = 20000) {
   if (a < 0 || b < 0) return null;
-  const open = [[0, a]], came = new Map([[a, -1]]), cost = new Map([[a, 0]]);
   const bx = g.x(b), by = g.y(b);
+  const cost = new Map([[a, 0]]), came = new Map([[a, -1]]);
+  const hk = [], hv = []; // heap keys (f) and values (node)
+  const push = (k, v) => { hk.push(k); hv.push(v); let i = hk.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= hk[i]) break; [hk[p], hk[i]] = [hk[i], hk[p]]; [hv[p], hv[i]] = [hv[i], hv[p]]; i = p; } };
+  const pop = () => {
+    const v = hv[0], lk = hk.pop(), lv = hv.pop();
+    if (hk.length) { hk[0] = lk; hv[0] = lv; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hk.length && hk[l] < hk[m]) m = l; if (r < hk.length && hk[r] < hk[m]) m = r; if (m === i) break; [hk[m], hk[i]] = [hk[i], hk[m]]; [hv[m], hv[i]] = [hv[i], hv[m]]; i = m; } }
+    return v;
+  };
+  push(0, a);
   let it = 0;
-  while (open.length && it++ < maxIter) {
-    // pop min (binary heap would be faster; graphs here are small)
-    let mi = 0; for (let i = 1; i < open.length; i++) if (open[i][0] < open[mi][0]) mi = i;
-    const [, cur] = open[mi]; open[mi] = open[open.length - 1]; open.pop();
+  while (hk.length && it++ < maxIter) {
+    const cur = pop();
     if (cur === b) { const path = []; let c = b; while (c !== -1) { path.push(c); c = came.get(c); } return path.reverse(); }
+    const cc = cost.get(cur), cx = g.x(cur), cy = g.y(cur);
     for (const [nb] of g.adj[cur]) {
-      const c = cost.get(cur) + Math.hypot(g.x(nb) - g.x(cur), g.y(nb) - g.y(cur));
-      if (!cost.has(nb) || c < cost.get(nb)) {
-        cost.set(nb, c); came.set(nb, cur);
-        open.push([c + Math.hypot(g.x(nb) - bx, g.y(nb) - by), nb]);
-      }
+      const c = cc + Math.hypot(g.x(nb) - cx, g.y(nb) - cy);
+      const old = cost.get(nb);
+      if (old === undefined || c < old) { cost.set(nb, c); came.set(nb, cur); push(c + Math.hypot(g.x(nb) - bx, g.y(nb) - by), nb); }
     }
   }
   return null;

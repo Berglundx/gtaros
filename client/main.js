@@ -5,6 +5,7 @@ import { stepCar, collideCars, moveWalker, circleVsCar, carCircles } from '../sh
 import { Renderer } from './render.js';
 import { Audio } from './audio.js';
 import { NetLink, LocalLink } from './net.js';
+import { Autopilot } from './autopilot.js';
 
 const $ = id => document.getElementById(id);
 const INTERP_DELAY = 0.12;
@@ -26,6 +27,8 @@ class Game {
     this.view = { cars: [], peds: [], players: [] };
     this.weather = 'snow'; this.wi = 0.6; this.snow = 0.7; this.clock = 13.2;
     this.lastStreet = null; this.pendingEnter = false; this.bigMap = false;
+    this.pilot = new Autopilot(this); this.auto = false;
+    $('autobtn').onclick = () => this.setAuto(!this.auto);
     this._input();
     this._buildMinimap();
     addEventListener('resize', () => this.renderer.resize());
@@ -188,6 +191,12 @@ class Game {
     const { cars, peds, players } = this.view;
 
     // global keys
+    if (this.hit('KeyP')) this.setAuto(!this.auto);
+    if (this.auto) {
+      const CONTROL = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyE', 'Enter', 'KeyF', 'Space'];
+      if (CONTROL.some(k => this.pressed.has(k)) || this.mouse.down) this.setAuto(false, 'You have control');
+      else { this.mouse.t = -99; this.pilot.update(dt); }
+    }
     if (this.hit('KeyN')) this.link.send({ type: 'cmd', weather: 1 });
     if (this.hit('KeyT')) this.link.send({ type: 'cmd', time: 1 });
     if (this.hit('KeyK')) this.toast(A.toggle() ? 'Sound off' : 'Sound on', 1.2);
@@ -244,9 +253,11 @@ class Game {
     const me = this.me, map = this.map, R = this.renderer;
     let mx = (this.key('KeyD', 'ArrowRight') ? 1 : 0) - (this.key('KeyA', 'ArrowLeft') ? 1 : 0);
     let my = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
+    const ap = this.auto ? this.pilot.walk(dt, cars, peds) : null;
+    if (ap) { mx = ap.mx; my = ap.my; }
     const l = Math.hypot(mx, my);
     const inWater = map.water(me.x, me.y);
-    const speed = inWater ? 1.6 : this.key('ShiftLeft', 'ShiftRight') ? 7 : 4.2;
+    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 7 : 4.2;
     if (l) {
       mx /= l; my /= l;
       moveWalker(me, mx * speed * dt, my * speed * dt, map);
@@ -276,10 +287,10 @@ class Game {
 
     // shooting
     this.fireT -= dt;
-    if ((this.key('KeyF', 'ControlLeft') || this.mouse.down) && this.fireT <= 0) { this.fireT = 0.28; this._shoot(cars, peds, players); }
+    if ((this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot)) && this.fireT <= 0) { this.fireT = 0.28; this._shoot(cars, peds, players); }
 
     // enter car
-    if (this.hit('KeyE', 'Enter') && !this.pendingEnter) {
+    if ((this.hit('KeyE', 'Enter') || (ap && ap.enter)) && !this.pendingEnter) {
       let best = null, bd = Infinity;
       for (const c of cars) {
         if (c.wreck || c.sunk || c.burning) continue;
@@ -312,7 +323,8 @@ class Game {
 
   _drive(dt, cars, peds, players) {
     const me = this.me, map = this.map, R = this.renderer, c = me.car, T = CAR_TYPES[c.t];
-    const inp = {
+    const ap = this.auto ? this.pilot.drive(dt, c, cars) : null;
+    const inp = ap ? { th: ap.th, st: ap.st, hb: ap.hb } : {
       th: (this.key('KeyW', 'ArrowUp') ? 1 : 0) - (this.key('KeyS', 'ArrowDown') ? 1 : 0),
       st: (this.key('KeyD', 'ArrowRight') ? 1 : 0) - (this.key('KeyA', 'ArrowLeft') ? 1 : 0),
       hb: this.key('Space') ? 1 : 0,
@@ -374,9 +386,9 @@ class Game {
       }
     } else if (c.hp < 35 && Math.random() < 0.3) R.smoke(c.x + Math.cos(c.a) * T.len / 2.5, c.y + Math.sin(c.a) * T.len / 2.5);
     if (this.hit('KeyG') && c.t === CAR.police) { c.siren = !c.siren; }
-    if (this.hit('KeyQ')) { this.audio.horn(1); this.link.send({ type: 'horn' }); }
+    if (this.hit('KeyQ') || (ap && ap.horn)) { this.audio.horn(1); this.link.send({ type: 'horn' }); }
     me.x = c.x; me.y = c.y; me.a = c.a;
-    if (this.hit('KeyE', 'Enter')) this._leaveCar(true);
+    if (this.hit('KeyE', 'Enter') || (ap && ap.exit)) this._leaveCar(true);
   }
 
   _tyreMarks(c, kind) {
@@ -515,6 +527,13 @@ class Game {
     }
   }
 
+  setAuto(on, msg) {
+    this.auto = on;
+    const b = $('autobtn'); b.textContent = on ? '■ STOP AUTOPLAY' : '▶ AUTOPLAY'; b.classList.toggle('on', on);
+    $('autobadge').style.display = on ? 'block' : 'none';
+    this.toast(msg || (on ? 'Autoplay on: sit back and watch' : 'Autoplay off'), 2);
+  }
+
   toast(text, dur = 2) {
     const el = document.createElement('div'); el.className = 'toast'; el.textContent = text;
     $('toasts').appendChild(el); setTimeout(() => el.classList.add('out'), dur * 1000); setTimeout(() => el.remove(), dur * 1000 + 600);
@@ -548,7 +567,7 @@ async function boot() {
   nameIn.value = saved || 'Player' + Math.floor(Math.random() * 900 + 100);
   const isServer = location.protocol.startsWith('http') && location.pathname.includes('/client/'); // served by server/server.js
   if (!isServer) $('online').style.display = 'none';
-  const start = async online => {
+  const start = async (online, auto = false) => {
     const name = nameIn.value.trim().slice(0, 16) || 'Player';
     try { localStorage.setItem('aros-name', name); } catch {}
     $('menu').style.display = 'none'; $('hud').style.display = 'block';
@@ -556,11 +575,14 @@ async function boot() {
     window.game = game;
     game.audio.init();
     await game.connect(online);
+    if (auto) game.setAuto(true);
     game.loop();
   };
   $('online').onclick = () => start(true);
+  $('autoplay').onclick = () => start(isServer, true);
   $('offline').onclick = () => start(false);
   nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') start(isServer); });
-  if (new URLSearchParams(location.search).has('autostart')) start(new URLSearchParams(location.search).get('autostart') === 'online');
+  const q = new URLSearchParams(location.search);
+  if (q.has('autostart')) start(q.get('autostart') === 'online', q.has('auto'));
 }
 boot();

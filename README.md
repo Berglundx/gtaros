@@ -17,6 +17,9 @@ Open the URL, pick a name and press **PLAY ONLINE**. Friends on the same network
 `http://<your-ip>:8080/`. To play over the internet, run the server on any host with Node 18+
 and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on `/ws`).
 
+**WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
+flees the police and cycles the weather. Tap **STOP AUTOPLAY** or press any key to take over.
+
 **PLAY OFFLINE** runs the entire world simulation inside the browser, so no server is needed.
 `tools/build_web.sh` produces a static `dist/` folder of that single-player version that can be
 hosted anywhere.
@@ -37,6 +40,7 @@ hosted anywhere.
 | N | change weather (for everyone on the server) |
 | T | skip one hour |
 | K | sound on/off |
+| P | autoplay on/off (the AI plays for you) |
 | H | help overlay |
 
 ## Features
