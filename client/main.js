@@ -544,12 +544,13 @@ async function boot() {
   status.textContent = '';
   $('menu').classList.add('ready');
   const nameIn = $('name');
-  nameIn.value = localStorage.getItem('aros-name') || 'Player' + Math.floor(Math.random() * 900 + 100);
+  let saved = null; try { saved = localStorage.getItem('aros-name'); } catch {}
+  nameIn.value = saved || 'Player' + Math.floor(Math.random() * 900 + 100);
   const isServer = location.protocol.startsWith('http') && location.pathname.includes('/client/'); // served by server/server.js
   if (!isServer) $('online').style.display = 'none';
   const start = async online => {
     const name = nameIn.value.trim().slice(0, 16) || 'Player';
-    localStorage.setItem('aros-name', name);
+    try { localStorage.setItem('aros-name', name); } catch {}
     $('menu').style.display = 'none'; $('hud').style.display = 'block';
     const game = new Game(map, name);
     window.game = game;
