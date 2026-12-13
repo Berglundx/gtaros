@@ -260,7 +260,7 @@ function prepGraph(g) {
 }
 
 // A* on a graph from node a to node b (binary heap). Returns node list or null.
-export function astar(g, a, b, maxIter = 20000) {
+export function astar(g, a, b, maxIter = 20000, wk = null) { // wk(width) → cost per metre (optional)
   if (a < 0 || b < 0) return null;
   const bx = g.x(b), by = g.y(b);
   const cost = new Map([[a, 0]]), came = new Map([[a, -1]]);
@@ -277,10 +277,10 @@ export function astar(g, a, b, maxIter = 20000) {
     const cur = pop();
     if (cur === b) { const path = []; let c = b; while (c !== -1) { path.push(c); c = came.get(c); } return path.reverse(); }
     const cc = cost.get(cur), cx = g.x(cur), cy = g.y(cur);
-    for (const [nb] of g.adj[cur]) {
-      const c = cc + Math.hypot(g.x(nb) - cx, g.y(nb) - cy);
+    for (const [nb, w] of g.adj[cur]) {
+      const c = cc + Math.hypot(g.x(nb) - cx, g.y(nb) - cy) * (wk ? wk(w) : 1);
       const old = cost.get(nb);
-      if (old === undefined || c < old) { cost.set(nb, c); came.set(nb, cur); push(c + Math.hypot(g.x(nb) - bx, g.y(nb) - by), nb); }
+      if (old === undefined || c < old) { cost.set(nb, c); came.set(nb, cur); push(c + Math.hypot(g.x(nb) - bx, g.y(nb) - by) * (wk ? 0.7 : 1), nb); }
     }
   }
   return null;

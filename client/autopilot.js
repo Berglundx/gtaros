@@ -114,9 +114,9 @@ export class Autopilot {
     if (this.skip.size > 12) this.skip.clear();
     let best = null, bs = Infinity;
     for (const c of cars) {
-      if (c.wreck || c.burning || c.sunk || this.skip.has(c.id) || Math.hypot(c.vx, c.vy) > 2) continue;
+      if (c.wreck || c.burning || c.sunk || this.skip.has(c.id) || Math.hypot(c.vx, c.vy) > 3.5) continue;
       const d = Math.hypot(c.x - me.x, c.y - me.y);
-      if (d > 90) continue;
+      if (d > 150) continue;
       if (!this._onRoad(c)) continue;
       let s = d + (c.drv === 1 ? 10 : 0) + (c.t === CAR.bus ? 25 : 0) - (c.t === CAR.sport || c.t === CAR.police ? 12 : 0);
       if (s < bs) { bs = s; best = c; }

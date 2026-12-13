@@ -27,10 +27,11 @@ export class World {
     this.nextId = 1;
     this.time = 0;
     this.tickN = 0;
-    this.clock = 14.5;                 // game hour (0-24); a Swedish summer afternoon
+    this.clock = 22.5;                 // game hour: always summer dusk, just after sunset (T shifts it)
     this.weather = { k: 'clear', i: 0, next: 1e9 };
     this.snow = 0;                     // summer: no snow, no weather
     this.events = [];
+    this._xres = new Map();               // junction node → the AI car crossing it
     this._spawnParkedCars();
     // weapons & deathmatch
     this.pickups = new Map(); this.projs = []; this.fires = [];
@@ -529,13 +530,50 @@ export class World {
       const car = this._makeCar(t, g.x(u) - Math.sin(a) * off, g.y(u) + Math.cos(a) * off, a);
       if (this._blocked(car)) continue;
       car.drv = 'ai';
-      car.ai = { u, v, w: this._pickNext(g, v, u), stuck: 0, rev: 0, panic: 0, chase: target, path: null, pathT: 0, pi: 0, honk: 0 };
+      car.ai = { u, v, w: -1, route: [u, v], ri: 0, stuck: 0, stuckT: 0, rev: 0, panic: 0, chase: target, path: null, pathT: 0, pi: 0, honk: 0 };
+      this._ensureRoute(car.ai);
       const T = CAR_TYPES[t]; const sp = 6;
       car.vx = Math.cos(a) * sp; car.vy = Math.sin(a) * sp;
       if (T) this.cars.set(car.id, car);
       return car;
     }
     return null;
+  }
+
+  // ---- traffic routing: every car drives somewhere. It picks a destination 250-900 m away and
+  // follows the quickest route there (main roads count as faster), then picks the next one.
+  _plan(from, prev) {
+    const g = this.map.carGraph, fx = g.x(from), fy = g.y(from);
+    const wk = w => (w >= 11 ? 0.72 : w >= 9 ? 0.82 : 1);
+    for (let tries = 0; tries < 4; tries++) {
+      let dest = -1;
+      for (let k = 0; k < 12; k++) {
+        const n = Math.floor(this.R() * g.n), d = Math.hypot(g.x(n) - fx, g.y(n) - fy);
+        if (d > 250 && d < 900 && g.adj[n].length + g.radj[n].length >= 3) { dest = n; break; }
+      }
+      if (dest < 0) continue;
+      const p = astar(g, from, dest, 6000, wk);
+      if (p && p.length > 2 && p[1] !== prev) return p.slice(1);
+    }
+    return null;
+  }
+  _ensureRoute(ai) {
+    const g = this.map.carGraph;
+    if (ai.ri > 60) { ai.route = ai.route.slice(ai.ri); ai.ri = 0; }
+    let guard = 0;
+    while (ai.route.length - ai.ri < 5 && guard++ < 6) {
+      const r = ai.route, last = r[r.length - 1], prev = r.length > 1 ? r[r.length - 2] : -1;
+      const p = this._plan(last, prev);
+      if (p) r.push(...p); else r.push(this._pickNext(g, last, prev));
+    }
+    ai.u = ai.route[ai.ri]; ai.v = ai.route[ai.ri + 1]; ai.w = ai.route[ai.ri + 2];
+  }
+  _degree(n) {
+    if (!this._deg) {
+      const g = this.map.carGraph; this._deg = new Uint8Array(g.n);
+      for (let i = 0; i < g.n; i++) this._deg[i] = new Set([...g.adj[i].map(e => e[0]), ...g.radj[i].map(e => e[0])]).size;
+    }
+    return this._deg[n];
   }
 
   _pickNext(g, v, u) {
@@ -614,7 +652,7 @@ export class World {
   // ------------------------------------------------------------------ tick
   tick(dt) {
     this.time += dt; this.tickN++;
-    this.clock = (this.clock + dt * 24 / DAY_LENGTH) % 24;
+    // the clock stands still at dusk so the street lights, windows and headlights are always on
     this._weather(dt);
     const all = [...this.players.values()];
     const players = all.filter(p => !p.bot);
@@ -759,7 +797,7 @@ export class World {
     const near = (x, y, r) => players.some(p => Math.hypot(p.x - x, p.y - y) < r);
     // despawn far AI cars and peds
     for (const c of this.cars.values()) {
-      if (c.drv === 'ai' && !near(c.x, c.y, 280)) this.cars.delete(c.id);
+      if (c.drv === 'ai' && (!near(c.x, c.y, 280) || (c.ai && c.ai.stuckT > 15 && !near(c.x, c.y, 70)))) this.cars.delete(c.id);
     }
     for (const e of this.peds.values()) {
       if (!near(e.x, e.y, e.st === 3 ? 320 : 200) || (e.st === 2 && e.deadT <= 0)) this.peds.delete(e.id);
@@ -799,7 +837,7 @@ export class World {
 
     // ---- chase mode (police)
     const target = ai.chase != null ? this.players.get(ai.chase) : null;
-    if (ai.chase != null && (!target || target.wanted < 1 || target.dead)) { ai.chase = null; c.siren = false; ai.path = null; }
+    if (ai.chase != null && (!target || target.wanted < 1 || target.dead)) { ai.chase = null; c.siren = false; ai.path = null; this._reroute(c); }
     let aimX, aimY, desired;
     if (target) {
       const dist = Math.hypot(target.x - c.x, target.y - c.y);
@@ -835,7 +873,9 @@ export class World {
       }
     } else {
       // ---- cruise along the road graph
-      if (ai.u < 0 || ai.v < 0) { this._reroute(c); }
+      if (!ai.route || ai.u < 0 || ai.v < 0) this._reroute(c);
+      if (!ai.route) return NO_INPUT;
+      this._ensureRoute(ai);
       const off = this._laneOffset(g, ai.u, ai.v);
       const dx = g.x(ai.v) - g.x(ai.u), dy = g.y(ai.v) - g.y(ai.u), L = Math.hypot(dx, dy) || 1;
       const nx = -dy / L, ny = dx / L;     // right-hand normal (y down => right side)
@@ -844,7 +884,7 @@ export class World {
       const bx0 = g.x(ai.v) + nx * so, by0 = g.y(ai.v) + ny * so;
       // progress along segment
       let t = ((c.x - ax0) * dx + (c.y - ay0) * dy) / (L * L);
-      const look = 4 + Math.abs(vf) * 0.45;
+      const look = 3 + Math.abs(vf) * 0.32; // short look-ahead keeps cars from cutting corners over the kerb
       const tt = t + look / L;
       if (tt >= 1) {
         // aim into next segment
@@ -855,17 +895,35 @@ export class World {
         aimY = g.y(ai.v) + dx2 / L2 * (off2 - (ai.shift || 0)) + dy2 / L2 * rem;
       } else { aimX = ax0 + dx * tt; aimY = ay0 + dy * tt; }
       if (t >= 1 || Math.hypot(bx0 - c.x, by0 - c.y) < 2.5) {
-        const nw = this._pickNext(g, ai.w, ai.v);
-        ai.u = ai.v; ai.v = ai.w; ai.w = nw;
+        const xr = this._xres.get(ai.v); if (xr && xr.id === c.id) this._xres.delete(ai.v);
+        ai.ri++; this._ensureRoute(ai); ai.xwait = 0;
       }
-      // speed by road width and upcoming corner
+      // speed by road size, then brake ahead of corners: each upcoming bend allows sqrt(a·R), and we
+      // must be able to slow to it in the distance left (5 m/s²)
       const w = (g.adj[ai.u].find(e => e[0] === ai.v) || [0, 7])[1];
       desired = w >= 11 ? 17 : w >= 9 ? 15 : 11.5;
       if (c.t === CAR.bus) desired = Math.min(desired, 10);
-      const dx2 = g.x(ai.w) - g.x(ai.v), dy2 = g.y(ai.w) - g.y(ai.v);
-      const turn = Math.abs(angDiff(Math.atan2(dy, dx), Math.atan2(dy2, dx2)));
+      if (T.maxSpeed < desired) desired = T.maxSpeed * 0.9;
       const toV = (1 - clamp(t, 0, 1)) * L;
-      if (turn > 0.4 && toV < 25) desired = Math.min(desired, 4.5 + (1 - turn / Math.PI) * 6 + toV * 0.2);
+      { const r = ai.route; let s = toV;
+        for (let k = 1; k < 9 && s < 80; k++) {
+          const a = r[ai.ri + k - 1], b = r[ai.ri + k], n2 = r[ai.ri + k + 1]; if (n2 == null) break;
+          const l1 = Math.hypot(g.x(b) - g.x(a), g.y(b) - g.y(a)), l2 = Math.hypot(g.x(n2) - g.x(b), g.y(n2) - g.y(b));
+          const th = Math.abs(angDiff(Math.atan2(g.y(b) - g.y(a), g.x(b) - g.x(a)), Math.atan2(g.y(n2) - g.y(b), g.x(n2) - g.x(b))));
+          if (th > 0.15) {
+            const Rr = Math.min((l1 + l2) / 2, 12) / th, vn = clamp(Math.sqrt(5 * Rr), 3.5, 30);
+            desired = Math.min(desired, Math.sqrt(vn * vn + 2 * 5 * Math.max(0, s - 2)));
+          }
+          s += l2;
+        } }
+      // junctions: one car at a time through the box (first come, first served)
+      const vn = ai.v;
+      if (this._degree(vn) >= 3 && toV < 16) {
+        const xr = this._xres.get(vn), o = xr && xr.id !== c.id ? this.cars.get(xr.id) : null;
+        const busy = o && this.time - xr.t < 4 && Math.hypot(o.x - g.x(vn), o.y - g.y(vn)) < 14;
+        if (!busy || (ai.xwait || 0) > 6) this._xres.set(vn, { id: c.id, t: this.time });
+        else { ai.xwait = (ai.xwait || 0) + dt; desired = Math.min(desired, Math.max(0, (toV - 8) * 0.6)); }
+      }
       // off route? reroute
       const lat = Math.abs((c.x - ax0) * nx + (c.y - ay0) * ny);
       if (lat > 14 || t < -0.5) this._reroute(c);
@@ -873,7 +931,7 @@ export class World {
     }
 
     // ---- obstacle avoidance: brake for things ahead
-    const brakeLook = 5 + Math.abs(vf) * 1.1;
+    const brakeLook = 6 + Math.abs(vf) * 1.4;
     let block = Infinity, blockPlayer = false, blocker = null;
     const check = (x, y, r, isPlayer, obj) => {
       const dx = x - c.x, dy = y - c.y;
@@ -884,15 +942,27 @@ export class World {
     };
     ai.ignore = Math.max(0, (ai.ignore || 0) - dt);
     if (!target) {
-      for (const o of this._carsNear(c.x, c.y)) if (o !== c && (o.lv | 0) === (c.lv | 0)) check(o.x, o.y, CAR_TYPES[o.t].wid / 2, typeof o.drv === 'number', o);
+      for (const o of this._carsNear(c.x, c.y)) if (o !== c && (o.lv | 0) === (c.lv | 0)) {
+        check(o.x, o.y, CAR_TYPES[o.t].wid / 2, typeof o.drv === 'number', o);
+        if (Math.hypot(o.vx, o.vy) > 2) check(o.x + o.vx * 0.8, o.y + o.vy * 0.8, CAR_TYPES[o.t].wid / 2, typeof o.drv === 'number', o); // crossing traffic
+      }
       for (const e of this.peds.values()) if (e.st !== 2 && (e.lv | 0) === (c.lv | 0) && Math.abs(e.x - c.x) < 20 && Math.abs(e.y - c.y) < 20) check(e.x, e.y, 0.4, false, null);
       for (const p of players) if (p.car < 0 && !p.dead && (p.lv | 0) === (c.lv | 0)) check(p.x, p.y, 0.4, true, null);
       // overtake stationary cars (parked / wrecks / long queues)
-      const stationary = blocker && Math.hypot(blocker.vx, blocker.vy) < 0.5 && (blocker.drv === null || blocker.wreck || (ai.wait || 0) > 3);
-      if (stationary && block < 14) ai.shift = Math.min(2.6, (ai.shift || 0) + dt * 2.5);
+      // overtake only parked cars and wrecks (never a queue), and only with the oncoming lane clear
+      const stationary = blocker && Math.hypot(blocker.vx, blocker.vy) < 0.5 && (blocker.drv === null || blocker.wreck);
+      let oncoming = false;
+      if (stationary && block < 14) for (const o of this._carsNear(c.x, c.y)) {
+        if (o === c || Math.hypot(o.vx, o.vy) < 1) continue;
+        const dx = o.x - c.x, dy = o.y - c.y, f = dx * ca + dy * sa;
+        if (f > 0 && f < 45 && Math.abs(-dx * sa + dy * ca) < 7 && o.vx * ca + o.vy * sa < -1) { oncoming = true; break; }
+      }
+      if (stationary && block < 14 && !oncoming) ai.shift = Math.min(2.6, (ai.shift || 0) + dt * 2.5);
+      else if (oncoming) ai.shift = Math.max(0, (ai.shift || 0) - dt * 2);
       else if (!blocker || block > 18) ai.shift = Math.max(0, (ai.shift || 0) - dt * 0.8);
       if (block < Infinity && ai.panic <= 0 && ai.ignore <= 0) {
-        desired = Math.min(desired, Math.max(0, (block - 1.2) * 0.9));
+        const vb = blocker ? Math.max(0, blocker.vx * ca + blocker.vy * sa) : 0; // keep a gap that grows with speed
+        desired = Math.min(desired, Math.max(0, vb * 0.95 + (block - 2) * 0.75));
         if (desired < 1) { ai.wait = (ai.wait || 0) + dt; if (ai.wait > 9 && !blockPlayer) { ai.ignore = 2.5; ai.wait = 0; } }
         if (blockPlayer && block < 6 && ai.honk <= 0 && this.R() < 0.02) { ai.honk = 4; this.event({ k: 'horn', x: c.x, y: c.y, id: c.id }); }
       } else ai.wait = 0;
@@ -900,12 +970,13 @@ export class World {
 
     // ---- stuck detection
     if (desired > 2 && Math.abs(vf) < 0.6) ai.stuck += dt; else ai.stuck = Math.max(0, ai.stuck - dt);
+    ai.stuckT = Math.abs(vf) < 0.5 ? (ai.stuckT || 0) + dt : 0;
     if (ai.stuck > 2.5 && ai.rev <= 0 && (block > 3 || target)) { ai.rev = 1.3; ai.stuck = 0; }
     const ang = Math.atan2(aimY - c.y, aimX - c.x);
     const diff = angDiff(c.a, ang);
     if (ai.rev > 0) { ai.rev -= dt; return { th: -0.8, st: -clamp(diff * 2, -1, 1), hb: 0 }; }
 
-    const st = clamp(diff * 2.4, -1, 1);
+    const st = clamp(diff * 2.4 - (c.av || 0) * 0.18, -1, 1);
     let th;
     if (Math.abs(diff) > 1.6 && Math.abs(vf) < 6) { // target behind: 3-point-turn style
       th = 0.5;
@@ -918,14 +989,14 @@ export class World {
   _reroute(c) {
     const g = this.map.carGraph, ai = c.ai;
     const u = g.nearest(c.x, c.y, 80);
-    if (u < 0 || !g.adj[u].length) { ai.u = ai.v = ai.w = -1; return; }
+    if (u < 0 || !g.adj[u].length) { ai.u = ai.v = ai.w = -1; ai.route = null; return; }
     // pick neighbor most aligned with heading
     let best = g.adj[u][0][0], bs = -9;
     for (const [n] of g.adj[u]) {
       const a = Math.atan2(g.y(n) - g.y(u), g.x(n) - g.x(u)); const s = Math.cos(angDiff(c.a, a));
       if (s > bs) { bs = s; best = n; }
     }
-    ai.u = u; ai.v = best; ai.w = this._pickNext(g, best, u);
+    ai.route = [u, best]; ai.ri = 0; this._ensureRoute(ai);
   }
 
   _copsExit(c, target) {

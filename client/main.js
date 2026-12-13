@@ -33,7 +33,7 @@ class Game {
     this.killed = new Set();
     this.tracks = new Map();
     this.view = { cars: [], peds: [], players: [] };
-    this.weather = 'clear'; this.wi = 0; this.snow = 0; this.clock = 14.5;
+    this.weather = 'clear'; this.wi = 0; this.snow = 0; this.clock = 22.5;
     this.lastStreet = null; this.pendingEnter = false; this.bigMap = false;
     this.pilot = new Autopilot(this); this.auto = false;
     $('autobtn').onclick = () => this.setAuto(!this.auto);
@@ -924,7 +924,7 @@ class Game {
     $('wanted').innerHTML = [0, 1, 2, 3, 4].map(i => `<span class="${i < stars ? 'on' : ''}${i === stars && me.wanted % 1 > 0.3 ? ' half' : ''}">★</span>`).join('');
     $('hpfill').style.width = clamp(me.hp, 0, 100) + '%';
     const h = Math.floor(this.clock), mnt = Math.floor((this.clock % 1) * 60);
-    const icon = { clear: '☀', cloudy: '☁', rain: '☂', storm: 'ϟ', snow: '❄', fog: '≋' }[this.weather] || '';
+    const icon = this.clock >= 21.5 || this.clock < 4 ? '☾' : '☀';
     const tg = me.car || me, alt = Math.round(this.map.elev(tg.x, tg.y) + (tg.lv ? tg.z || 0 : 0));
     $('clock').textContent = `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')} ${icon} ▲${alt}m`;
     const c = me.car;

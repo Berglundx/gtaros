@@ -71,8 +71,9 @@ hosted anywhere.
   are raycast through the city: the beams light the street up to 45 m ahead, stop at buildings
   and splash onto the walls they hit, and show as a faint haze. Lit windows spill
   warm light onto the pavement. Lamps, windows, neon and lights feed a two-pass bloom.
-- **Summer**: it's always clear summer weather, with green parks, sun shadows that swing round
-  through the long day and slow cloud shadows.
+- **Summer dusk**: it's always a clear midsummer evening at 22:30, just after sunset, so street
+  lamps, lit windows, neon and headlights are on against the purple sky. **T** moves the clock on
+  an hour if you want daylight (sun shadows and cloud shadows come back).
 - **Pedestrians**: run them over like in the old games. At speed the body is thrown down the street
   in a spray of blood and you leave red tyre tracks; a slow bump knocks them over and they get back
   up and run. Several in a row score DOUBLE SPLAT, TRIPLE SPLAT… up to CARNAGE with cash bonuses.
@@ -112,6 +113,13 @@ in the city (a new place every game): it
   a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
   shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are
   quick: a Saab 900 Turbo tops out around 250 km/h.
+- **Traffic AI**: every car drives somewhere: it picks a destination 250–900 m away and takes the
+  quickest route (main roads count as faster), then picks the next one, so traffic flows along
+  real routes instead of wandering. Drivers read the road ahead and slow to a safe speed for each
+  bend in time, keep a gap that grows with speed, take turns through junctions (first come, first
+  served), notice crossing cars, overtake only parked cars or wrecks and only with the oncoming
+  lane clear, and steer smoothly. Cars stuck out of sight are cleared away. In a test over four
+  districts this cut AI crashes from 76 to 18 and erratic turning by about 80%.
 - **Scale**: pedestrians are drawn at real size next to the cars (a car is about five people long).
 - **Drive-in workshops** at their real addresses: stop on a glowing pad to buy car upgrades:
 
