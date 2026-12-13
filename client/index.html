@@ -64,6 +64,12 @@
   #place.show { animation: place 5s ease forwards; }
   @keyframes place { 0% { opacity: 0; transform: translate(-50%, 14px); } 12%, 78% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
   #carhud { display: none; position: absolute; left: 18px; bottom: 18px; }
+  #carbanner { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; white-space: nowrap; }
+  #carbanner span { display: block; font-size: 22px; color: #fff; letter-spacing: 2px; text-shadow: 0 0 10px var(--cyan), 0 0 24px var(--cyan), 3px 3px 0 #000; }
+  #carbanner small { display: block; margin-top: 8px; font-size: 10px; color: #ffd23a; text-shadow: 0 0 8px #ffb000, 2px 2px 0 #000; }
+  #carbanner.show { animation: carban 2.6s ease-out forwards; }
+  @keyframes carban { 0% { opacity: 0; transform: translateX(-50%) scale(1.6); } 10% { opacity: 1; transform: translateX(-50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-10px); } }
+  @media (max-width: 700px) { #carbanner span { font-size: 15px; } }
   #carname { font-size: 10px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan), 2px 2px 0 #000; }
   #speed { font-size: 24px; margin: 8px 0; text-shadow: 3px 3px 0 #000, 0 0 14px rgba(255,79,216,.6); color: #fff; }
   #carhpbox { width: 160px; height: 8px; border: 2px solid #000; background: #222; }
@@ -130,6 +136,7 @@
   <div id="hint">H = help · P = autoplay</div>
   <button id="autobtn">▶ AUTOPLAY</button>
   <div id="autobadge">AUTOPLAY · tap the screen to jump to a new place · any key takes over</div>
+  <div id="carbanner"></div>
   <div id="carhud"><div id="carname"></div><div id="speed">0 km/h</div><div id="carhpbox"><div id="carhp"></div></div></div>
   <canvas id="minimap" width="190" height="190"></canvas>
   <div id="street"></div>

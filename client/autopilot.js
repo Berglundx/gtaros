@@ -268,7 +268,7 @@ export class Autopilot {
     }
     // car weapons: shoot what's in front, drop mines / oil on chasers
     if (car.cw && car.ca > 0) {
-      const fwd = car.cw <= 2;
+      const fwd = car.cw <= 2 || car.cw === 5;
       for (const p of players) {
         if (p.dead) continue;
         const ox = p.x - car.x, oy = p.y - car.y, f = ox * ca + oy * sa, l = Math.abs(-ox * sa + oy * ca);
@@ -278,7 +278,7 @@ export class Autopilot {
       if (fwd) for (const o of cars) {
         if (o.id === car.id || o.wreck || Math.abs(o.x - car.x) > 40 || Math.abs(o.y - car.y) > 40) continue;
         const ox = o.x - car.x, oy = o.y - car.y, f = ox * ca + oy * sa, l = Math.abs(-ox * sa + oy * ca);
-        if (f > (car.cw === 2 ? 11 : 4) && f < 35 && l < 2.4 && (o.siren || this.queueT > 0.7 || (this.blockN > 0 && f < 14))) fire = true;
+        if (f > (car.cw === 2 || car.cw === 5 ? 12 : 4) && f < 35 && l < 2.4 && (o.siren || this.queueT > 0.7 || (this.blockN > 0 && f < 14))) fire = true;
       }
       if (!fwd && me.wanted >= 2) for (const o of cars) if (o.siren && Math.hypot(o.x - car.x, o.y - car.y) < 25) fire = true;
     }

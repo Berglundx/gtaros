@@ -38,6 +38,7 @@ hosted anywhere.
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
 | F / Ctrl / left click | shoot (mouse aims on foot) / fire the car's weapon |
+| mouse, Z / X (in the tank) | aim the turret |
 | 1–9, Z / X, wheel | switch weapon |
 | Q | horn |
 | G | siren (in a police car) |
@@ -72,8 +73,15 @@ hosted anywhere.
   in a spray of blood and you leave red tyre tracks; a slow bump knocks them over and they get back
   up and run. Several in a row score DOUBLE SPLAT, TRIPLE SPLAT… up to CARNAGE with cash bonuses.
   Pedestrians dive out of the way when they see you coming, and players on foot get thrown aside.
-- **Gameplay**: carjack anything (drivers get thrown out), 8 vehicle types (sedan, compact,
-  sport, taxi, van, pickup, police, bus), drift physics, crash damage, burning wrecks and
+- **Vehicles**: common Swedish cars (Volvo 240, V70, XC90, Saab 900 Turbo, Saab 9-5, VW Golf,
+  Toyota Corolla, Tesla Model Y, VW Transporter, Toyota Hilux, Volvo V70 taxis, Volvo V90 police
+  cars and VL city buses), each with its own handling and pixel sprite. The model name flashes up
+  when you get in. Rare finds: the Volvo Amazon, an EPA-traktor (top speed 30 km/h) and Volvo BM
+  farm tractors that drive anywhere. Somewhere in Kopparlunden a **Stridsvagn 122** is hidden: it
+  is nearly indestructible, crushes cars and lamp posts, and its turret (mouse, or Z / X) fires
+  120 mm shells. Stealing it earns you 3 stars straight away, and it returns a few minutes after
+  it is destroyed.
+- **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
   parked cars.

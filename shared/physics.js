@@ -12,7 +12,7 @@ export function stepCar(car, inp, map, dt) {
   let vf = car.vx * c + car.vy * s;
   let vr = -car.vx * s + car.vy * c;
   const m = map.mat(car.x, car.y);
-  const offroad = m === MAT.GRASS || m === MAT.PARK || m === MAT.FOREST || m === MAT.DIRT || m === MAT.SAND || m === MAT.PITCH;
+  const offroad = !T.offroad && (m === MAT.GRASS || m === MAT.PARK || m === MAT.FOREST || m === MAT.DIRT || m === MAT.SAND || m === MAT.PITCH);
   const inWater = m === MAT.WATER;
   const snow = map.snow || 0; // 0..1 set by weather on client/server
 

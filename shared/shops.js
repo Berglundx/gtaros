@@ -8,6 +8,7 @@ export const CAR_WEAPONS = [
   { key: 'crocket', name: 'CAR ROCKETS', rate: 0.9, ammo: 12, color: '#ff3b6b' },
   { key: 'oil', name: 'OIL SLICK', rate: 0.25, ammo: 30, color: '#9a7cff' },
   { key: 'mines', name: 'MINES', rate: 0.9, ammo: 8, color: '#8aff5a' },
+  { key: 'cannon', name: 'TANK CANNON', rate: 1.25, ammo: 999, color: '#ffe080' }, // only on the tank, never sold
 ];
 
 // ll: real address [lon, lat] (Overture places data); the pad snaps to the nearest street

@@ -1,5 +1,5 @@
 // Pixel-art renderer: chunked ground, extruded 3D buildings, lighting, bloom, particles, weather.
-import { MAT, CAR_TYPES, clamp, lerp, hash2 } from '../shared/constants.js';
+import { MAT, CAR_TYPES, clamp, lerp, hash2, angDiff } from '../shared/constants.js';
 import { PPM, carSprite, pedSprite, treeSprite, glowSprite, coneSprite, pickupSprite, underSprite } from './sprites.js';
 import { PICKUP_COLORS } from '../shared/weapons.js';
 import { PROP } from '../shared/props.js';
@@ -472,7 +472,11 @@ export class Renderer {
     for (const q of v.projs || []) {
       if (!inView(q.x, q.y, 4)) continue;
       const X = Math.round(tx(q.x)), Y = Math.round(ty(q.y) - q.z * S * 0.35);
-      if (q.k === 'rocket') {
+      if (q.k === 'shell') {
+        ctx.fillStyle = '#fff6c0'; ctx.fillRect(X - 1, Y - 1, 2, 2);
+        ctx.strokeStyle = 'rgba(255,220,120,0.8)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X - Math.cos(q.a) * 6 * S / 4, Y - Math.sin(q.a) * 6 * S / 4); ctx.stroke();
+        pickGlow.push([X, Y, '#ffd060']);
+      } else if (q.k === 'rocket') {
         ctx.fillStyle = '#e8e8e8'; ctx.fillRect(X - 1, Y - 1, 3, 2); ctx.fillStyle = '#ffdf80'; ctx.fillRect(X - Math.round(Math.cos(q.a) * 2), Y - Math.round(Math.sin(q.a) * 2), 2, 2);
         pickGlow.push([X, Y, '#ffb050']);
         if (Math.random() < 0.8) this.smoke(q.x - Math.cos(q.a), q.y - Math.sin(q.a));
@@ -780,7 +784,16 @@ export class Renderer {
     if (c.sinkT) ctx.globalAlpha = Math.max(0, 1 - c.sinkT / 3);
     ctx.scale(1 + lift * 0.02, sy);
     ctx.drawImage(sp.img, -(sp.w / 2 + 1) * z, -(sp.h / 2 + 1) * z, (sp.w + 2) * z, (sp.h + 2) * z);
-    if (c.cw && !under) { // roof-mounted weapon
+    if (CAR_TYPES[c.t].key === 'tank' && !under) { // rotating turret with the 120 mm gun
+      ctx.rotate(angDiff(c.a, c.ta != null ? c.ta : c.a)); const zm = z * PPM;
+      const base = c.wreck ? '#262220' : '#4e5a3c', dark = c.wreck ? '#1a1616' : '#38422a', hi = c.wreck ? '#2e2a28' : '#6a7650';
+      ctx.fillStyle = '#20241a'; ctx.fillRect(1 * zm, -0.35 * zm, 5.6 * zm, 0.7 * zm);          // barrel
+      ctx.fillStyle = '#2c3222'; ctx.fillRect(5.2 * zm, -0.5 * zm, 0.6 * zm, 1 * zm);           // muzzle brake
+      ctx.fillStyle = dark; ctx.fillRect(-2.2 * zm, -1.5 * zm, 4 * zm, 3 * zm);
+      ctx.fillStyle = base; ctx.fillRect(-1.9 * zm, -1.2 * zm, 3.5 * zm, 2.4 * zm);
+      ctx.fillStyle = hi; ctx.fillRect(-1.9 * zm, -1.2 * zm, 3.5 * zm, 0.5 * zm);
+      ctx.fillStyle = dark; ctx.fillRect(-1.2 * zm, 0.1 * zm, 0.9 * zm, 0.9 * zm);              // commander's hatch
+    } else if (c.cw && !under) { // roof-mounted weapon
       const cw = CAR_WEAPONS[c.cw];
       ctx.fillStyle = '#1a1c22'; ctx.fillRect(-1 * z, -1 * z, 3 * z, 2 * z);
       ctx.fillStyle = cw.color; if (cw.key === 'cmg' || cw.key === 'crocket') ctx.fillRect(1.5 * z, -0.5 * z, (cw.key === 'cmg' ? 3 : 2) * z, 1 * z); else ctx.fillRect(-sp.w / 2 * z, -0.5 * z, 2 * z, 1 * z);

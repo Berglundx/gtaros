@@ -26,46 +26,75 @@ export function carSprite(t, col, wreck = false) {
   rect(1, 1, W - 2, 1, rgb(base, 1.15));
   const glass = wreck ? 'rgb(20,18,18)' : 'rgb(36,52,72)';
   const glassHi = wreck ? 'rgb(30,26,26)' : 'rgb(120,160,190)';
-  const key2 = T.key;
-  if (key2 === 'bus') {
+  const key2 = T.key, st = T.style || 'sedan';
+  if (st === 'bus') {
     rect(W - 3, 1, 2, H - 2, glass); px(W - 3, 1, glassHi);
     for (let x = 3; x < W - 5; x += 3) { rect(x, 0, 2, 1, glass); rect(x, H - 1, 2, 1, glass); }
     for (let x = 6; x < W - 8; x += 9) rect(x, 3, 3, H - 6, rgb(base, 0.75));
     rect(2, H / 2 - 1 | 0, W - 6, 1, rgb(base, 1.2));
-  } else if (key2 === 'van') {
+  } else if (st === 'van') {
     const wf = Math.round(W * 0.78);
     rect(wf, 1, 3, H - 2, glass); px(wf, 1, glassHi);
     rect(2, 1, wf - 3, H - 2, rgb(base, 1.08));
     rect(3, 2, wf - 6, 1, rgb(base, 0.9)); rect(3, H - 3, wf - 6, 1, rgb(base, 0.9));
-  } else if (key2 === 'pickup') {
+  } else if (st === 'pickup') {
     const wf = Math.round(W * 0.66);
     rect(wf, 1, 3, H - 2, glass); px(wf, 1, glassHi);
     rect(Math.round(W * 0.47), 1, wf - Math.round(W * 0.47), H - 2, rgb(base, 1.12));
     rect(Math.round(W * 0.43), 1, 1, H - 2, glass);
     rect(1, 1, Math.round(W * 0.4), H - 2, rgb(base, 0.45));
     for (let x = 2; x < W * 0.4; x += 3) rect(x, 2, 1, H - 4, rgb(base, 0.6));
+  } else if (st === 'tractor') {
+    // big black rear wheels, small cab over them, long bonnet with grille in front
+    g.clearRect(0, 0, W + 2, H + 2);
+    const tyre = 'rgb(24,24,26)', tread = 'rgb(52,52,56)';
+    rect(0, 0, 7, 3, tyre); rect(0, H - 3, 7, 3, tyre); for (let x = 0; x < 7; x += 2) { px(x, 0, tread); px(x, H - 1, tread); }
+    rect(W - 4, 1, 3, 2, tyre); rect(W - 4, H - 3, 3, 2, tyre);
+    rect(1, 3, 7, H - 6, rgb(base, 0.8)); rect(2, 3, 5, H - 6, wreck ? glass : 'rgb(70,90,110)'); rect(3, 4, 3, H - 8, rgb(base, 1.05)); // cab
+    rect(8, 3, W - 9, H - 6, rgb(base)); rect(8, (H / 2 | 0) - 1, W - 9, 2, rgb(base, 1.25)); // bonnet
+    rect(W - 2, 3, 1, H - 6, 'rgb(40,40,40)'); px(10, 3, 'rgb(60,60,60)'); px(10, 2, 'rgb(80,80,80)'); // grille, exhaust
+    if (!wreck) { px(W - 1, 3, 'rgb(255,250,215)'); px(W - 1, H - 4, 'rgb(255,250,215)'); }
+  } else if (st === 'tank') {
+    // hull and tracks (the turret is drawn separately so it can rotate)
+    g.clearRect(0, 0, W + 2, H + 2);
+    const tr = wreck ? 'rgb(22,20,20)' : 'rgb(38,40,34)', trL = wreck ? 'rgb(34,30,30)' : 'rgb(70,72,60)';
+    rect(0, 0, W, 3, tr); rect(0, H - 3, W, 3, tr);
+    for (let x = 0; x < W; x += 2) { rect(x, 0, 1, 3, trL); rect(x, H - 3, 1, 3, trL); }
+    rect(1, 3, W - 2, H - 6, rgb(base, 0.8)); rect(2, 4, W - 4, H - 8, rgb(base));
+    rect(W - 4, 4, 2, H - 8, rgb(base, 1.15)); rect(2, 4, 3, H - 8, rgb(base, 0.7)); // glacis, engine deck
+    for (let y = 5; y < H - 5; y += 2) rect(3, y, 1, 1, rgb(base, 0.5));
+    if (!wreck) { px(W - 2, 3, 'rgb(255,240,200)'); px(W - 2, H - 4, 'rgb(255,240,200)'); }
+    for (let i = 0; i < W * H / 9; i++) { const x = (hash2(i, 7) * (W - 4)) | 0, y = 3 + ((hash2(7, i) * (H - 6)) | 0); if (hash2(i, 3) < 0.5) px(x + 2, y, rgb(base, hash2(i, 9) < 0.5 ? 0.6 : 1.3)); } // camo
   } else {
-    // windshield, roof, rear window
-    const f0 = Math.round(W * (key2 === 'sport' ? 0.52 : 0.6)), f1 = f0 + (key2 === 'sport' ? 4 : 3);
-    const r0 = Math.round(W * 0.2), r1 = r0 + 2;
+    // passenger cars: windshield f0..f1, roof r1..f0, rear window r0..r1
+    const P = { sedan: [0.6, 0.2, 3], box: [0.57, 0.22, 3], hatch: [0.6, 0.08, 3], saab: [0.53, 0.12, 4], wagon: [0.62, 0.05, 3],
+      suv: [0.64, 0.05, 3], ev: [0.56, 0.1, 4], classic: [0.58, 0.25, 3], epa: [0.57, 0.22, 3] }[st] || [0.6, 0.2, 3];
+    const f0 = Math.round(W * P[0]), f1 = f0 + P[2];
+    const r0 = Math.max(1, Math.round(W * P[1])), r1 = r0 + 2;
     rect(f0, 1, f1 - f0, H - 2, glass); px(f0 + 1, 1, glassHi); px(f0, 2, glassHi);
     rect(r0, 1, r1 - r0, H - 2, glass);
-    rect(r1, 1, f0 - r1, H - 2, rgb(base, 1.1));
+    rect(r1, 1, f0 - r1, H - 2, st === 'ev' && !wreck ? 'rgb(28,36,48)' : st === 'classic' && !wreck ? 'rgb(236,234,226)' : rgb(base, 1.1));
+    if (st === 'ev' && !wreck) { px(r1 + 2, 2, glassHi); px(r1 + 3, 2, glassHi); }
     // side windows
     rect(r1, 0, f0 - r1, 1, glass); rect(r1, H - 1, f0 - r1, 1, glass);
-    if (key2 === 'sport' && !wreck) { rect(1, H / 2 - 1 | 0, W - 2, 1, rgb(base, 1.45)); rect(0, 1, 1, H - 2, 'rgb(20,20,20)'); }
+    if ((st === 'wagon' || st === 'suv') && !wreck && key2 !== 'police') { rect(r1, 1, f0 - r1, 1, 'rgb(40,40,44)'); rect(r1, H - 2, f0 - r1, 1, 'rgb(40,40,44)'); } // roof rails
+    if ((st === 'box' || st === 'classic' || st === 'epa') && !wreck) { rect(W - 1, 2, 1, H - 4, 'rgb(205,208,214)'); rect(0, 2, 1, H - 4, 'rgb(205,208,214)'); } // chrome bumpers
+    if (st === 'box' && !wreck) { rect(W - 2, 2, 1, H - 4, 'rgb(30,30,34)'); } // grille
+    if (st === 'epa' && !wreck) { rect(1, (H / 2 | 0) - 2, 3, 3, 'rgb(255,120,20)'); px(2, (H / 2 | 0) - 1, 'rgb(200,30,20)'); } // slow-vehicle triangle
+    if (st === 'saab' && !wreck) { rect(1, H / 2 - 1 | 0, W - 2, 1, rgb(base, 1.35)); rect(0, 1, 1, H - 2, 'rgb(20,20,20)'); }
     if (key2 === 'taxi' && !wreck) { rect(((r1 + f0) / 2 | 0) - 1, (H / 2 | 0) - 1, 2, 2, 'rgb(250,250,240)'); }
     if (key2 === 'police' && !wreck) {
       rect(r1 + 1, 1, f0 - r1 - 2, H - 2, 'rgb(240,240,245)');
       rect(((r1 + f0) / 2 | 0) - 1, 1, 2, (H / 2 | 0) - 1, 'rgb(40,90,255)');
       rect(((r1 + f0) / 2 | 0) - 1, H / 2 | 0, 2, (H / 2 | 0) - 1, 'rgb(255,40,40)');
-      rect(f1 + 1, 0, 1, H, 'rgb(30,60,170)'); rect(r0 - 2, 0, 1, H, 'rgb(30,60,170)');
+      rect(f1 + 1, 0, 1, H, 'rgb(30,60,170)'); rect(r0 - 1, 0, 1, H, 'rgb(30,60,170)');
       rect(1, 0, W - 2, 1, 'rgb(250,200,30)'); rect(1, H - 1, W - 2, 1, 'rgb(250,200,30)');
     }
     // mirrors
     px(f0 - 1, -1, rgb(base, 0.6)); px(f0 - 1, H, rgb(base, 0.6));
   }
-  if (!wreck) {
+  if (T.style === 'tractor' || T.style === 'tank') { /* lights drawn above */ }
+  else if (!wreck) {
     px(W - 1, 1, 'rgb(255,250,215)'); px(W - 1, H - 2, 'rgb(255,250,215)');
     px(0, 1, 'rgb(190,25,25)'); px(0, H - 2, 'rgb(190,25,25)');
   } else {

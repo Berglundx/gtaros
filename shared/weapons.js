@@ -21,11 +21,16 @@ export const PICKUP_NAMES = [...WEAPONS.map(w => w.name), 'HEALTH', 'ARMOUR'];
 
 export function startAmmo() { const a = WEAPONS.map(() => 0); a[W.fists] = Infinity; a[W.pistol] = 30; return a; }
 
+// Tank cannon shell: not a hand weapon, so it lives outside WEAPONS (keeps pickup indices stable)
+export const SHELL = { key: 'shell', name: 'TANK SHELL', kind: 'proj', proj: 'shell', dmg: 240, radius: 9, speed: 62, color: '#ffe080' };
+export function projSpec(kind) { return kind === 'shell' ? SHELL : WEAPONS[W[kind]]; }
+
 // Create a projectile. a = aim angle.
 export function makeProjectile(kind, x, y, a, owner) {
-  const w = WEAPONS[W[kind]];
+  const w = projSpec(kind);
   const p = { k: kind, x: x + Math.cos(a) * 0.8, y: y + Math.sin(a) * 0.8, z: 1, vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, vz: 0, a, owner, life: 0 };
   if (kind === 'rocket') p.life = 1.6;
+  else if (kind === 'shell') { p.life = 1.1; p.z = 1.6; }
   else { p.vz = 5.5; p.life = kind === 'grenade' ? w.fuse : 4; }
   return p;
 }
@@ -35,7 +40,7 @@ export function stepProjectile(p, map, dt) {
   p.life -= dt;
   const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
   const hitWall = map.mat(nx, ny) === MAT.BUILDING;
-  if (p.k === 'rocket') {
+  if (p.k === 'rocket' || p.k === 'shell') {
     if (hitWall) return true;
     p.x = nx; p.y = ny;
     return p.life <= 0;

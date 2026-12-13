@@ -1,6 +1,6 @@
 // Game client: input, local player/car simulation, interpolation of server state, HUD.
 import { loadMapBrowser } from '../shared/map.js';
-import { CAR_TYPES, CAR, MAT, clamp, lerp, angDiff } from '../shared/constants.js';
+import { CAR_TYPES, CAR, MAT, clamp, lerp, angDiff, carColor } from '../shared/constants.js';
 import { stepCar, collideCars, moveWalker, circleVsCar, carCircles } from '../shared/physics.js';
 import { Renderer } from './render.js';
 import { Audio } from './audio.js';
@@ -85,11 +85,15 @@ class Game {
       case 'entered': {
         this.pendingEnter = false;
         const c = m.car; me.car = { ...c, siren: false, burnT: 0, sunk: false, water: 0, roll: 0, rollV: 0, up: false };
-        if (c.cw) setTimeout(() => this.toast(`This car has ${CAR_WEAPONS[c.cw].name}! [F] fire`, 2.5), 300);
+        if (c.cw && !CAR_TYPES[c.t].cannon) setTimeout(() => this.toast(`This car has ${CAR_WEAPONS[c.cw].name}! [F] fire`, 2.5), 300);
         me.x = c.x; me.y = c.y;
         const T = CAR_TYPES[c.t];
+        if (c.ta == null) me.car.ta = c.a;
+        this._carBanner(T);
         if (c.t === CAR.police) this.toast('Police car! [G] siren', 2);
-        else if (T.key === 'bus') this.toast('Bus', 1.5);
+        else if (T.key === 'tank') { this.bigText('TANK!', '#c8e05a'); this.toast('Stridsvagn 122! [F] fire the cannon · aim with the mouse or Z / X', 4); }
+        else if (T.key === 'epa') this.toast('EPA-traktor: top speed 30 km/h…', 2.5);
+        else if (T.key === 'tractor') this.toast('Tractor: slow, heavy, goes anywhere', 2.5);
         break;
       }
       case 'enterFail': this.pendingEnter = false; break;
@@ -160,11 +164,12 @@ class Game {
         R.shake = Math.max(R.shake, clamp(0.8 - d / 60, 0, 0.8));
         if (d < r && !me.dead) {
           const k = 1 - d / r;
-          if (me.car) { me.car.hp -= dm * 0.8 * k; me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
+          if (me.car) { me.car.hp -= dm * 0.8 * k * (CAR_TYPES[me.car.t].armor || 1); me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
           else this._damage(dm * (0.4 + 0.6 * k), e.by || 0);
         }
         break;
       }
+      case 'tank': if (e.by !== me.id) { const r = this.roster.get(e.by); this.toast(`${r ? r.name : 'Someone'} has stolen the TANK!`, 4); } break;
       case 'horn': if (!(me.car && e.id === me.car.id)) A.horn(vol * 0.8); break;
       case 'crash': A.crash(vol * 0.6); R.sparks(e.x, e.y, 4); break;
       case 'door': A.door(vol); break;
@@ -261,7 +266,7 @@ class Game {
         x: lerp(ca[3], cb[3], f) + cb[6] * ext, y: lerp(ca[4], cb[4], f) + cb[7] * ext, a: ca[5] + angDiff(ca[5], cb[5]) * f,
         vx: cb[6], vy: cb[7], hp: cb[8], drv: cb[9], owner: cb[11],
         siren: !!(flags & 1), burning: !!(flags & 2), wreck: !!(flags & 4), sunk: !!(flags & 8), brake: !!(flags & 16), smoking: !!(flags & 32),
-        lit: cb[9] > 0 && !(flags & 4), av: 0, up: !!(flags & 64), cw: cb[12] || 0, roll: cb[13] || 0,
+        lit: cb[9] > 0 && !(flags & 4), av: 0, up: !!(flags & 64), cw: cb[12] || 0, roll: cb[13] || 0, ta: cb[14] || cb[5],
       });
     }
     const peds = [];
@@ -345,7 +350,7 @@ class Game {
       this.sendT = 0.05;
       const c = me.car;
       this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead, w: me.w,
-        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0 } : null });
+        car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0, ta: c.ta != null ? +c.ta.toFixed(2) : undefined } : null });
     }
 
     // camera
@@ -532,7 +537,7 @@ class Game {
     for (let i = this.projs.length - 1; i >= 0; i--) {
       const q = this.projs[i];
       let det = stepProjectile(q, this.map, dt);
-      if (!det && q.k === 'rocket' && !q.remote) {
+      if (!det && (q.k === 'rocket' || q.k === 'shell') && !q.remote) {
         for (const c of cars) if (!c.sunk && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
         if (!det) for (const p of players) if (!p.dead && Math.hypot(p.x - q.x, p.y - q.y) < 1.2) { det = true; break; }
         if (!det) for (const e of peds) if (e.st !== 2 && Math.hypot(e.x - q.x, e.y - q.y) < 1) { det = true; break; }
@@ -602,12 +607,18 @@ class Game {
       for (const o of cars) {
         if (Math.abs(o.x - c.x) > 14 || Math.abs(o.y - c.y) > 14 || o.sunk) continue;
         const imp = collideCars(c, o, false);
-        if (imp > 0) { impact = Math.max(impact, imp * (o.wreck || o.drv === 0 ? 1 : 0.8)); if (imp > 16 && Math.random() < 0.3 / n) this._flip(c, imp / 30); }
+        if (imp > 0) {
+          impact = Math.max(impact, imp * (o.wreck || o.drv === 0 ? 1 : 0.8)); if (imp > 16 && Math.random() < 0.3 / n) this._flip(c, imp / 30);
+          if (T.key === 'tank' && imp > 1.5 && !o.wreck && !(this.bumped.get('c' + o.id) > this.time)) { // crush
+            this.bumped.set('c' + o.id, this.time + 0.8); R.sparks(o.x, o.y, 10); R.debris(o.x, o.y, 8, ['#3a3a3a', '#777', carColor(o.col)]); this.audio.crash(1);
+            this.link.send({ type: 'hit', k: 'car', id: o.id, how: 'crush', dmg: 160, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) });
+          }
+        }
       }
     }
     const sp = Math.hypot(c.vx, c.vy);
     if (impact > 4) {
-      c.hp -= (impact - 4) * 3.2 / (T.mass * 0.7 + 0.3);
+      c.hp -= (impact - 4) * 3.2 / (T.mass * 0.7 + 0.3) * (T.armor || 1);
       R.sparks(c.x + Math.cos(c.a) * T.len / 2, c.y + Math.sin(c.a) * T.len / 2, Math.min(14, impact | 0));
       this.audio.crash(clamp(impact / 15, 0.2, 1)); R.shake = Math.max(R.shake, clamp(impact / 25, 0, 0.6));
     }
@@ -634,17 +645,28 @@ class Game {
       if (Math.abs(pr[1] - c.x) > 5 || Math.abs(pr[2] - c.y) > 5) continue;
       const h = circleVsCar(pr[1], pr[2], info.r, c); if (!h) continue;
       const sturdy = pr[0] === PROP.LAMP || pr[0] === PROP.BOLLARD;
-      if (sturdy && sp0 < 6) { c.x -= h[0] * h[2]; c.y -= h[1] * h[2]; c.vx *= 0.5; c.vy *= 0.5; continue; }
+      if (sturdy && sp0 < 6 && !T.armor) { c.x -= h[0] * h[2]; c.y -= h[1] * h[2]; c.vx *= 0.5; c.vy *= 0.5; continue; }
       const vx = c.vx * 1.3 + (Math.random() - 0.5) * 4, vy = c.vy * 1.3 + (Math.random() - 0.5) * 4;
       this.knocked.set(i, { x: pr[1], y: pr[2], a: pr[3], vx, vy, va: (Math.random() - 0.5) * 12, local: this.time + 1, seen: this.time });
       this.link.send({ type: 'knock', id: i, vx, vy });
-      c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * sp0 / 15;
+      if (!T.armor) { c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * sp0 / 15; }
       if (info.dmg > 5) R.shake = Math.max(R.shake, 0.25);
       this._propFx(i, pr[1], pr[2], 1);
       if (pr[0] === PROP.LAMP && sp0 > 22 && Math.random() < 0.5) this._flip(c, 0.6);
+      if (T.armor) this.audio.crash(0.5);
     }
     // oil slicks
     for (const o of this.oils) if (Math.abs(o[0] - c.x) < 2.6 && Math.abs(o[1] - c.y) < 2.6 && sp0 > 4) c.av += (Math.random() - 0.5) * 30 * dt;
+    // ---- tank turret: follows the mouse (desktop), Z / X turn it, otherwise it settles forward
+    if (T.cannon) {
+      if (c.ta == null) c.ta = c.a;
+      let want = null;
+      if (!this.auto && this.time - (this.mouse.t || -9) < 4) { const [wx, wy] = R.screenToWorld(this.mouse.x, this.mouse.y); want = Math.atan2(wy - c.y, wx - c.x); }
+      const turn = (this.key('KeyX') ? 1 : 0) - (this.key('KeyZ') ? 1 : 0);
+      if (turn) { c.ta += turn * 1.6 * dt; c._manual = this.time; }
+      else if (want != null) c.ta += clamp(angDiff(c.ta, want), -2.2 * dt, 2.2 * dt);
+      else if (!(this.time - (c._manual || -9) < 3)) c.ta += clamp(angDiff(c.ta, c.a), -1.2 * dt, 1.2 * dt);
+    }
     // ---- car weapons
     this.cwT -= dt;
     if (c.cw && c.ca > 0 && this.cwT <= 0 && !c.rollV && (this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot))) this._carWeapon(c, cars, peds, players);
@@ -713,7 +735,7 @@ class Game {
   }
 
   _flip(c, strength = 0.5) {
-    if (c.rollV || c.up || c.sunk) return;
+    if (c.rollV || c.up || c.sunk || CAR_TYPES[c.t].noFlip) return;
     c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || Math.random() < 0.45) ? Math.PI : Math.PI * 2; c.roll = 0;
     this.toast('ROLLOVER!', 1.2);
   }
@@ -743,6 +765,15 @@ class Game {
       }
       this.audio.shot(0.7);
       this.link.send({ type: 'shoot', x: c.x + ca * T.len / 2, y: c.y + sa * T.len / 2, w: W.mg, shots, hits });
+    } else if (cw.key === 'cannon') {
+      const ta = c.ta != null ? c.ta : c.a, L = 5.2;
+      const fx = c.x + Math.cos(ta) * L, fy = c.y + Math.sin(ta) * L;
+      const q = makeProjectile('shell', fx, fy, ta, me.id);
+      this.projs.push(q); R.muzzle(fx, fy, ta); R.muzzle(fx + Math.cos(ta), fy + Math.sin(ta), ta);
+      for (let i = 0; i < 6; i++) R.smoke(fx + (Math.random() - 0.5) * 2, fy + (Math.random() - 0.5) * 2);
+      c.vx -= Math.cos(ta) * 1.5; c.vy -= Math.sin(ta) * 1.5; R.shake = Math.max(R.shake, 0.55);
+      this.audio.explosion(0.7); this.audio.rocket(1);
+      this.link.send({ type: 'proj', p: 'shell', x: fx, y: fy, a: ta });
     } else if (cw.key === 'crocket') {
       const fx = c.x + ca * (T.len / 2 - 0.3), fy = c.y + sa * (T.len / 2 - 0.3);
       const q = makeProjectile('rocket', fx, fy, c.a, me.id); q.vx += c.vx; q.vy += c.vy;
@@ -766,6 +797,12 @@ class Game {
       if (d < 4) for (let i = 0; i < 2; i++) this.renderer.addDecal({ k: kind, x0: prev.w[i][0], y0: prev.w[i][1], x: w[i][0], y: w[i][1], r: 1 });
     }
     this.tracks.set(c.id, { k: kind, w });
+  }
+
+  _carBanner(T) {
+    const el = $('carbanner'); if (!el) return;
+    el.innerHTML = `<span>${T.name.toUpperCase()}</span>${T.rare ? '<small>RARE!</small>' : T.key === 'tank' ? '<small>HIDDEN VEHICLE FOUND!</small>' : ''}`;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   }
 
   // GTA-style splat combos and cash popups
@@ -795,7 +832,7 @@ class Game {
 
   _damage(amount, by, toCar) {
     const me = this.me; if (me.dead || !(amount > 0)) return;
-    if (toCar && me.car) { me.car.hp -= amount; return; }
+    if (toCar && me.car) { me.car.hp -= amount * (CAR_TYPES[me.car.t].armor || 1); return; }
     const ab = Math.min(me.armor, amount * 0.6); me.armor -= ab; amount -= ab;
     me.hp -= amount;
     $('hurt').style.opacity = 0.7; setTimeout(() => $('hurt').style.opacity = 0, 120);
@@ -892,7 +929,7 @@ class Game {
     if (c) {
       $('speed').textContent = Math.round(Math.hypot(c.vx, c.vy) * 3.6) + ' km/h';
       $('carhp').style.width = clamp(c.hp / CAR_TYPES[c.t].hp * 100, 0, 100) + '%';
-      $('carname').textContent = CAR_TYPES[c.t].key.toUpperCase();
+      $('carname').textContent = CAR_TYPES[c.t].name.toUpperCase();
     }
     $('netinfo').textContent = this.link.online ? `ONLINE · ${this.roster.size} player${this.roster.size === 1 ? '' : 's'}` : 'OFFLINE';
     if (this.key('Tab')) this._scoreboard();

@@ -3,13 +3,13 @@
 import { CAR_TYPES, CAR, CAR_COLORS, NET, DAY_LENGTH, WEATHER, clamp, angDiff, mulberry32, MAT } from './constants.js';
 import { stepCar, collideCars, moveWalker, carCircles, circleVsCar } from './physics.js';
 import { astar } from './map.js';
-import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, startAmmo, makeProjectile, stepProjectile } from './weapons.js';
+import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, startAmmo, makeProjectile, stepProjectile, projSpec } from './weapons.js';
 import { PROP, PROP_INFO } from './props.js';
 import { CAR_WEAPONS } from './shops.js';
 const CW = Object.fromEntries(CAR_WEAPONS.map((w, i) => [w ? w.key : '', i]));
 
 const BOT_NAMES = ['Sven', 'Agneta', 'Lasse', 'Birgitta', 'Kalle', 'Pernilla', 'Janne', 'Maja', 'Bosse', 'Lotta'];
-const PROJ_KINDS = ['rocket', 'grenade', 'molotov'];
+const PROJ_KINDS = ['rocket', 'grenade', 'molotov', 'shell'];
 
 const NO_INPUT = { th: 0, st: 0, hb: 0 };
 const PLAYER_COLORS = ['#ff4fd8', '#41e2ff', '#ffe14a', '#7dff5a', '#ff8a3d', '#b48cff', '#ff4a4a', '#4affc3'];
@@ -37,6 +37,7 @@ export class World {
     this.knocked = new Map(); this.mines = []; this.oils = [];
     this.fragLimit = fragLimit; this.roundEnd = 0; this.nextBot = 9001;
     this._spawnPickups();
+    this._spawnTank();
     for (let i = 0; i < bots; i++) this.addBot();
   }
 
@@ -136,7 +137,7 @@ export class World {
           const c = this.cars.get(p.car);
           if (c && c.drv === pid) {
             Object.assign(c, { x: +msg.car.x, y: +msg.car.y, a: +msg.car.a, vx: +msg.car.vx, vy: +msg.car.vy, av: +msg.car.av,
-              hp: clamp(+msg.car.hp, -50, 999), siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false,
+              hp: clamp(+msg.car.hp, -50, CAR_TYPES[c.t].hp), ta: +msg.car.ta || c.a, siren: !!msg.car.sir, brake: !!msg.car.br, sunk: !!msg.car.sunk, parked: false,
               roll: +msg.car.rl || 0, up: !!msg.car.up, ca: clamp(msg.car.ca | 0, 0, c.ca || 0) });
             if (c.hp <= 0 && !c.burn && !c.wreck && !c.sunk) c.burn = 4;
           }
@@ -156,6 +157,7 @@ export class World {
           this._crime(p, c.t === CAR.police ? 2 : 0.5);
         }
         c.drv = pid; c.ai = null; c.parked = false; p.car = c.id;
+        if (c.t === CAR.tank) { this._crime(p, 3); this.event({ k: 'tank', by: pid }); }
         this.send(pid, { type: 'entered', car: this._carFull(c) });
         this.event({ k: 'door', x: c.x, y: c.y });
         break;
@@ -198,6 +200,7 @@ export class World {
       }
       case 'boom': {
         if (!PROJ_KINDS.includes(msg.p) || Math.hypot(msg.x - p.x, msg.y - p.y) > 120) break;
+        if (msg.p === 'shell' && !(this.cars.get(p.car)?.t === CAR.tank)) break;
         this._boom(+msg.x, +msg.y, msg.p, pid);
         break;
       }
@@ -301,8 +304,14 @@ export class World {
     } else if (h.k === 'car') {
       const c = this.cars.get(h.id);
       if (!c || c.wreck) return;
-      if (typeof c.drv === 'number' && c.drv !== p.id) { this.send(c.drv, { type: 'dmg', car: true, amount: dmg * 0.4, by: p.id }); return; }
-      c.hp -= dmg * 0.4;
+      const arm = CAR_TYPES[c.t].armor || 1;
+      if (h.how === 'crush') { // run over by the tank
+        const tk = this.cars.get(p.car); if (!tk || tk.t !== CAR.tank || Math.hypot(tk.x - c.x, tk.y - c.y) > 9) return;
+        dmg = 160;
+        if (typeof c.drv !== 'number') { c.vx += (+h.vx || 0) * 0.5; c.vy += (+h.vy || 0) * 0.5; this._flipCar(c, 0.5); }
+      }
+      if (typeof c.drv === 'number' && c.drv !== p.id) { this.send(c.drv, { type: 'dmg', car: true, amount: dmg * 0.4 * arm, by: p.id }); return; }
+      c.hp -= dmg * 0.4 * arm;
       if (c.drv === 'ai' && c.ai) { c.ai.panic = 8; }
       if (c.hp <= 0 && !c.burn) c.burn = 3 + this.R() * 2;
       if (c.t === CAR.police) this._crime(p, 1);
@@ -342,7 +351,7 @@ export class World {
 
   // Roll a car over: lands upright after a full roll, or on its roof (then it burns and blows up).
   _flipCar(c, strength = 0.5) {
-    if (c.rollV || c.wreck || c.sunk || typeof c.drv === 'number') return;
+    if (c.rollV || c.wreck || c.sunk || typeof c.drv === 'number' || CAR_TYPES[c.t].noFlip) return;
     c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || this.R() < 0.55) ? Math.PI : Math.PI * 2; c.roll = c.roll || 0;
     c.parked = false;
   }
@@ -376,7 +385,7 @@ export class World {
 
   // Explosion from a rocket / grenade / molotov.
   _boom(x, y, kind, by) {
-    const w = WEAPONS[W[kind]], R = w.radius;
+    const w = projSpec(kind), R = w.radius;
     const owner = this.players.get(by);
     this.event({ k: 'explode', x: r2(x), y: r2(y), r: R, dm: w.dmg, by, p: kind });
     for (const e of this.peds.values()) if (e.st !== 2 && Math.hypot(e.x - x, e.y - y) < R) {
@@ -388,7 +397,7 @@ export class World {
       const d = Math.hypot(o.x - x, o.y - y);
       if (d < R + 1.5) {
         const f = 1 - d / (R + 1.5);
-        o.hp -= w.dmg * 1.2 * f; o.parked = false;
+        o.hp -= w.dmg * 1.2 * f * (CAR_TYPES[o.t].armor || 1); o.parked = false;
         const k = 8 * f / (d || 1); o.vx += (o.x - x) * k; o.vy += (o.y - y) * k; o.av += (this.R() - 0.5) * 4;
         if (o.hp <= 0 && !o.burn) o.burn = 0.4 + this.R() * 0.8;
         if (f > 0.3) this._flipCar(o, f);
@@ -445,16 +454,32 @@ export class World {
   }
 
   _randType(traffic) {
-    const r = this.R();
-    if (r < 0.34) return CAR.sedan; if (r < 0.58) return CAR.compact; if (r < 0.66) return CAR.taxi;
-    if (r < 0.76) return CAR.van; if (r < 0.85) return CAR.pickup; if (r < 0.92) return CAR.sport;
-    if (traffic && r < 0.97) return CAR.bus;
+    const ok = (T) => T.w > 0 && (traffic ? !T.parkedOnly : T.key !== 'bus');
+    const tot = CAR_TYPES.reduce((s, T) => s + (ok(T) ? T.w : 0), 0);
+    let r = this.R() * tot;
+    for (let i = 0; i < CAR_TYPES.length; i++) if (ok(CAR_TYPES[i])) { r -= CAR_TYPES[i].w; if (r <= 0) return i; }
     return CAR.sedan;
+  }
+
+  // The hidden tank: parked in the old industrial yards of Kopparlunden, comes back a while after it is destroyed
+  _spawnTank() {
+    const g = this.map.carGraph, [tx, ty] = this.map.proj(16.5596, 59.6170);
+    let u = g.nearest(tx, ty, 120); if (u < 0) return;
+    // prefer a quiet dead end nearby
+    for (let i = 0; i < g.n; i++) if (g.adj[i].length === 1 && Math.hypot(g.x(i) - tx, g.y(i) - ty) < Math.hypot(g.x(u) - tx, g.y(u) - ty) + 25 && Math.hypot(g.x(i) - tx, g.y(i) - ty) < 90) { u = i; break; }
+    const nb = g.adj[u][0] ? g.adj[u][0][0] : u;
+    const a = Math.atan2(g.y(nb) - g.y(u), g.x(nb) - g.x(u));
+    const c = this._makeCar(CAR.tank, g.x(u), g.y(u), a);
+    c.parked = true; c.keep = true; c.cw = CW.cannon; c.ca = 999; c.ta = a;
+    this.cars.set(c.id, c); this.tankId = c.id; this.tankT = 0;
+    return c;
   }
 
   _makeCar(t, x, y, a) {
     let col = Math.floor(this.R() * CAR_COLORS.length);
     if (t === CAR.police) col = 14; else if (t === CAR.bus) col = 15; else if (t === CAR.taxi) col = 16;
+    else if (t === CAR.tractor) col = 17; else if (t === CAR.tank) col = 18;
+    else if (t === CAR.amazon || t === CAR.epa) col = [0, 2, 3, 4, 5, 6, 9, 11][Math.floor(this.R() * 8)];
     return { id: this.id(), t, col, x, y, a, vx: 0, vy: 0, av: 0, hp: CAR_TYPES[t].hp, drv: null, ai: null,
       burn: 0, wreck: false, wreckT: 0, siren: false, brake: false, sunk: false, parked: false };
   }
@@ -585,6 +610,7 @@ export class World {
     this.map.snow = this.snow;
 
     if (this.tickN % 15 === 0) this._population(players);
+    if (!this.cars.has(this.tankId) && (this.tankT += dt) > 180) this._spawnTank();
     if (this.roundEnd && this.time >= this.roundEnd) this._newRound();
     for (const pk of this.pickups.values()) if (pk.t > 0) pk.t -= dt;
     // server-side projectiles (bots)
@@ -636,6 +662,7 @@ export class World {
         c.burn -= dt;
         if (c.burn <= 0) this._explode(c);
       }
+      if (c.wreck && c.keep && c.wreckT > 30) c.wreckT = 30;
       if (c.wreck) { c.wreckT -= dt; if (c.wreckT <= 0 && !players.some(p => Math.hypot(p.x - c.x, p.y - c.y) < 120)) this.cars.delete(c.id); }
       if (c.sunk) { c.sunkT = (c.sunkT || 6) - dt; if (c.sunkT <= 0) this.cars.delete(c.id); continue; }
       if (c.parked && c.drv === null) continue;
@@ -750,7 +777,7 @@ export class World {
         if (c.t === CAR.police && c.drv === 'ai' && c.ai && c.ai.chase == null && Math.hypot(c.x - p.x, c.y - p.y) < 90) { c.ai.chase = p.id; c.siren = true; }
     }
     // cap total cars
-    if (this.cars.size > 700) for (const c of this.cars.values()) if (c.drv === null && !near(c.x, c.y, 300)) { this.cars.delete(c.id); if (this.cars.size < 650) break; }
+    if (this.cars.size > 700) for (const c of this.cars.values()) if (c.drv === null && !c.keep && !near(c.x, c.y, 300)) { this.cars.delete(c.id); if (this.cars.size < 650) break; }
   }
 
   _carsNearPt(x, y) { return this._cg ? this._carsNear(x, y) : []; }
@@ -1286,7 +1313,7 @@ export class World {
       if (!inR(c.x, c.y)) continue;
       const drv = c.drv === null ? 0 : c.drv === 'ai' ? 1 : 2;
       const flags = (c.siren ? 1 : 0) | (c.burn > 0 ? 2 : 0) | (c.wreck ? 4 : 0) | (c.sunk ? 8 : 0) | (c.brake ? 16 : 0) | (c.hp < 35 ? 32 : 0) | (c.up ? 64 : 0);
-      C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0]);
+      C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0, c.ta != null ? r2(c.ta) : 0]);
     }
     for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin]);
     return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E, K, X, Mi, O, fl: this.fragLimit, re: this.roundEnd ? r2(this.roundEnd - this.time) : 0 };
