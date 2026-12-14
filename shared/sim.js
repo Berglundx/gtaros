@@ -13,10 +13,14 @@ const PROJ_KINDS = ['rocket', 'grenade', 'molotov', 'shell'];
 
 const NO_INPUT = { th: 0, st: 0, hb: 0 };
 const PLAYER_COLORS = ['#ff4fd8', '#41e2ff', '#ffe14a', '#7dff5a', '#ff8a3d', '#b48cff', '#ff4a4a', '#4affc3'];
+// team games: red team (0) and blue team (1), each player a shade of their team colour
+export const TEAM_COLORS = [['#ff4a4a', '#ff7a3d', '#ff9a8a', '#d8283a', '#ff6464', '#e8502a', '#ffb4a8', '#c0303a'],
+  ['#41b8ff', '#4a7bff', '#8ad0ff', '#2a8cf0', '#6fa0ff', '#3ad0ff', '#a8c8ff', '#2a5ce0']];
+export const TEAM_NAMES = ['RED', 'BLUE'];
 const r2 = v => Math.round(v * 100) / 100;
 
 export class World {
-  constructor(map, { send, seed = 1234, bots = 0, fragLimit = 10 } = {}) {
+  constructor(map, { send, seed = 1234, bots = 0, fragLimit = 10, cops = true, teams = false } = {}) {
     this.map = map;
     this._send = send || (() => {});
     this.send = (pid, m) => { const p = this.players.get(pid); if (p && p.bot) return; this._send(pid, m); };
@@ -36,7 +40,10 @@ export class World {
     // weapons & deathmatch
     this.pickups = new Map(); this.projs = []; this.fires = [];
     this.knocked = new Map(); this.mines = []; this.oils = [];
-    this.fragLimit = fragLimit; this.roundEnd = 0; this.nextBot = 9001;
+    this.cops = cops !== false;        // false: no police at all, crimes go unpunished
+    this.teams = !!teams;              // true: red vs blue, no friendly fire, team frags win
+    this.teamScore = [0, 0];
+    this.fragLimit = this.teams ? Math.max(fragLimit, 1) * 2 : fragLimit; this.roundEnd = 0; this.nextBot = 9001;
     this._spawnPickups();
     this._spawnTank();
     for (let i = 0; i < bots; i++) this.addBot();
@@ -48,13 +55,15 @@ export class World {
   // ------------------------------------------------------------------ players
   addPlayer(pid, name) {
     const [sx, sy] = this._spawnPoint(this.players.size > 0 ? 220 : 30);
-    const p = { id: pid, name: (name || 'Player').slice(0, 16), color: this._freeColor(),
+    const team = this._pickTeam();
+    const p = { id: pid, name: (name || 'Player').slice(0, 16), team, color: this._freeColor(team),
       x: sx, y: sy, a: 0, hp: 100, car: -1, kills: 0, money: 1000, wanted: 0, lastCrime: -999, seen: 0, anim: 0, dead: false, w: W.pistol };
     this.players.set(pid, p);
+    this._rebalance();
     // populate the neighbourhood right away so the city feels alive
     for (let i = 0; i < 30; i++) this._spawnPed(sx, sy, 10);
     for (let i = 0; i < 14; i++) this._spawnTraffic(sx, sy, false, null, 25);
-    this.send(pid, { type: 'welcome', id: pid, x: sx, y: sy, color: p.color, fragLimit: this.fragLimit });
+    this.send(pid, { type: 'welcome', id: pid, x: sx, y: sy, color: p.color, fragLimit: this.fragLimit, cops: this.cops, teams: this.teams, team: p.team });
     this._roster();
     return p;
   }
@@ -62,17 +71,40 @@ export class World {
     const p = this.players.get(pid); if (!p) return;
     if (p.car >= 0) { const c = this.cars.get(p.car); if (c && c.drv === pid) c.drv = null; }
     this.players.delete(pid);
+    this._rebalance();
     this._roster();
   }
-  _freeColor() {
+  _freeColor(team = -1) {
+    const pal = this.teams && team >= 0 ? TEAM_COLORS[team] : PLAYER_COLORS;
     const used = new Set([...this.players.values()].map(p => p.color));
-    return PLAYER_COLORS.find(c => !used.has(c)) || PLAYER_COLORS[this.players.size % PLAYER_COLORS.length];
+    return pal.find(c => !used.has(c)) || pal[this.players.size % pal.length];
+  }
+  // join the smaller team (ties: the team with fewer humans, then red)
+  _pickTeam(bot = false) {
+    if (!this.teams) return -1;
+    const n = [0, 0], h = [0, 0];
+    for (const p of this.players.values()) if (p.team >= 0) { n[p.team]++; if (!p.bot) h[p.team]++; }
+    if (n[0] !== n[1]) return n[0] < n[1] ? 0 : 1;
+    if (!bot && h[0] !== h[1]) return h[0] < h[1] ? 0 : 1;
+    return 0;
+  }
+  // true when a and b are on the same team (never in free-for-all)
+  mates(a, b) { return this.teams && a && b && a !== b && a.team >= 0 && a.team === b.team; }
+  // keep teams even when someone leaves: a bot switches sides
+  _rebalance() {
+    if (!this.teams) return;
+    const n = [0, 0]; for (const p of this.players.values()) if (p.team >= 0) n[p.team]++;
+    if (Math.abs(n[0] - n[1]) < 2) return;
+    const big = n[0] > n[1] ? 0 : 1;
+    const b = [...this.players.values()].find(p => p.bot && p.team === big);
+    if (b) { b.team = 1 - big; b.color = this._freeColor(b.team); b.ai.t = null; }
   }
   addBot() {
     const id = this.nextBot++;
     const [x, y] = this._spawnPoint(260);
     const name = BOT_NAMES[(id - 9001) % BOT_NAMES.length] + ' [BOT]';
-    const p = { id, name, color: this._freeColor(), x, y, a: 0, hp: 100, armor: 0, car: -1, kills: 0, money: 0, wanted: 0, lastCrime: -999,
+    const team = this._pickTeam(true);
+    const p = { id, name, team, color: this._freeColor(team), x, y, a: 0, hp: 100, armor: 0, car: -1, kills: 0, money: 0, wanted: 0, lastCrime: -999,
       anim: 0, dead: false, deadT: 0, bot: true, ammo: startAmmo(), w: W.pistol,
       ai: { t: null, think: 0, fire: 1, pk: null, wander: null, strafe: 1, strafeT: 0, stuck: 0, los: false, lx: x, ly: y } };
     this.players.set(id, p);
@@ -80,7 +112,7 @@ export class World {
     return p;
   }
   _roster() {
-    const players = [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0]);
+    const players = [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0, p.team ?? -1]);
     for (const p of this.players.values()) this.send(p.id, { type: 'roster', players });
   }
   // Random walkable point near centrum, away from other living players when possible.
@@ -318,7 +350,7 @@ export class World {
       if (c.t === CAR.police) this._crime(p, 1);
     } else if (h.k === 'player') {
       const o = this.players.get(h.id);
-      if (o && o !== p && !o.dead) {
+      if (o && o !== p && !o.dead && !this.mates(o, p)) {
         if (h.how === 'car' && o.car < 0) {
           const vx = clamp(+h.vx || 0, -40, 40) * 0.6, vy = clamp(+h.vy || 0, -40, 40) * 0.6;
           if (o.bot) { o.kvx = vx; o.kvy = vy; } else this.send(o.id, { type: 'shove', vx, vy });
@@ -330,12 +362,13 @@ export class World {
 
   // Damage any player: bots are simulated here, humans own their health on the client.
   _hurt(o, dmg, by, toCar = false) {
+    if (this.mates(o, this.players.get(by))) return; // no friendly fire
     if (!o.bot) { const inCar = toCar && o.car >= 0; this.send(o.id, { type: 'dmg', amount: inCar ? dmg * 0.18 : dmg, by, car: inCar }); return; }
     if (o.dead || this.roundEnd) return;
     const ab = Math.min(o.armor, dmg * 0.6); o.armor -= ab; dmg -= ab;
     o.hp -= dmg;
     const att = this.players.get(by);
-    if (att && att !== o && !att.dead) o.ai.t = att.id;
+    if (att && att !== o && !att.dead && !this.mates(att, o)) o.ai.t = att.id;
     if (o.hp <= 0) {
       o.hp = 0; o.dead = true; o.deadT = 3.5;
       this.event({ k: 'wasted', x: r2(o.x), y: r2(o.y), id: o.id });
@@ -361,17 +394,24 @@ export class World {
   _frag(victim, byId) {
     if (this.roundEnd) return;
     const k = this.players.get(byId);
-    if (k && k !== victim) { k.kills += 1; k.money += 500; this.send(k.id, { type: 'msg', text: `You wasted ${victim.name}!` }); }
-    else if (k === victim) victim.kills -= 1;
+    if (k && k !== victim && this.mates(k, victim)) return; // can't happen (no friendly fire), never scores
+    if (k && k !== victim) { k.kills += 1; k.money += 500; this.send(k.id, { type: 'msg', text: `You wasted ${victim.name}!` }); if (this.teams) this.teamScore[k.team]++; }
+    else if (k === victim) { victim.kills -= 1; if (this.teams) this.teamScore[victim.team] = Math.max(0, this.teamScore[victim.team] - 1); }
     this.event({ k: 'frag', by: k ? k.id : 0, id: victim.id });
-    if (k && k !== victim && k.kills >= this.fragLimit) {
+    if (this.teams) {
+      const t = k && k !== victim ? k.team : -1;
+      if (t >= 0 && this.teamScore[t] >= this.fragLimit) {
+        this.roundEnd = this.time + 8;
+        for (const p of this.players.values()) this.send(p.id, { type: 'win', team: t, id: k.id, name: TEAM_NAMES[t] + ' TEAM' });
+      }
+    } else if (k && k !== victim && k.kills >= this.fragLimit) {
       this.roundEnd = this.time + 8;
       for (const p of this.players.values()) this.send(p.id, { type: 'win', id: k.id, name: k.name });
     }
   }
 
   _newRound() {
-    this.roundEnd = 0;
+    this.roundEnd = 0; this.teamScore = [0, 0];
     for (const p of this.players.values()) {
       p.kills = 0; p.wanted = 0;
       if (p.car >= 0) { const c = this.cars.get(p.car); if (c && c.drv === p.id) c.drv = null; p.car = -1; }
@@ -414,6 +454,7 @@ export class World {
   }
 
   _crime(p, amount) {
+    if (!this.cops) return; // no police in this game: nobody comes after you
     p.wanted = clamp(p.wanted + amount, 0, 5);
     p.lastCrime = this.time;
   }
@@ -524,7 +565,7 @@ export class World {
       if (d < minD) continue;
       const [v, w] = g.adj[u][Math.floor(this.R() * g.adj[u].length)];
       let t = police ? CAR.police : this._randType(w >= 11);
-      if (!police && this.R() < 0.03) t = CAR.police;
+      if (!police && this.cops && this.R() < 0.03) t = CAR.police;
       const a = Math.atan2(g.y(v) - g.y(u), g.x(v) - g.x(u));
       const off = this._laneOffset(g, u, v);
       const car = this._makeCar(t, g.x(u) - Math.sin(a) * off, g.y(u) + Math.cos(a) * off, a);
@@ -1222,7 +1263,7 @@ export class World {
       ai.think = 0.4 + this.R() * 0.3;
       let best = null, bd = 420;
       for (const o of all) {
-        if (o === b || o.dead) continue;
+        if (o === b || o.dead || this.mates(o, b)) continue;
         let d = Math.hypot(o.x - b.x, o.y - b.y) * (o.bot ? 1.25 : 1) * (o.car >= 0 ? 1.3 : 1);
         if (o.id === ai.t) d *= 0.7;
         if (d < bd) { bd = d; best = o; }
@@ -1276,14 +1317,14 @@ export class World {
       }
       goal = ai.wander;
     }
-    let mx = 0, my = 0, sp = 5.4;
+    let mx = 0, my = 0, sp = 8.5;
     if (ai.unstick > 0) { ai.unstick -= dt; mx = Math.cos(ai.ua); my = Math.sin(ai.ua); }
     else if (mode === 'fight') {
       ai.strafeT -= dt;
       if (ai.strafeT <= 0) { ai.strafeT = 0.6 + this.R() * 1.2; ai.strafe = this.R() < 0.5 ? -1 : 1; }
       const ux = (t.x - b.x) / td, uy = (t.y - b.y) / td;
       const back = (tw.kind === 'proj' && td < 9) ? -1 : td > (tw.range || 30) * 0.5 ? 0.6 : td < 3 && tw.kind !== 'melee' ? -0.6 : tw.kind === 'melee' ? 1 : 0;
-      mx = ux * back - uy * ai.strafe * 0.8; my = uy * back + ux * ai.strafe * 0.8; sp = 4.2;
+      mx = ux * back - uy * ai.strafe * 0.8; my = uy * back + ux * ai.strafe * 0.8; sp = 6;
     } else if (goal) {
       const dx = goal.x - b.x, dy = goal.y - b.y, d = Math.hypot(dx, dy) || 1;
       let tx = goal.x, ty = goal.y;
@@ -1379,7 +1420,7 @@ export class World {
     const R = NET.VIEW_RADIUS, R2 = R * R;
     const inR = (x, y) => (x - p.x) ** 2 + (y - p.y) ** 2 < R2;
     const P = [], C = [], E = [], K = [];
-    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0, o.lv | 0]);
+    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0, o.lv | 0, o.team ?? -1]);
     for (const pk of this.pickups.values()) if (pk.t <= 0 && inR(pk.x, pk.y)) K.push([pk.id, pk.k, pk.x, pk.y]);
     const X = [], Mi = [], O = [];
     for (const [id, k] of this.knocked) if (inR(k.x, k.y)) X.push([id, r2(k.x), r2(k.y), r2(k.a)]);
@@ -1392,7 +1433,7 @@ export class World {
       C.push([c.id, c.t, c.col, r2(c.x), r2(c.y), r2(c.a), r2(c.vx), r2(c.vy), Math.round(c.hp), drv, flags, typeof c.drv === 'number' ? c.drv : 0, c.cw || 0, c.roll ? r2(c.roll) : 0, c.ta != null ? r2(c.ta) : 0]);
     }
     for (const e of this.peds.values()) if (inR(e.x, e.y)) E.push([e.id, r2(e.x), r2(e.y), r2(e.a), e.st, e.skin, e.lv | 0]);
-    return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E, K, X, Mi, O, fl: this.fragLimit, re: this.roundEnd ? r2(this.roundEnd - this.time) : 0 };
+    return { type: 'snap', t: r2(this.time), clock: Math.round(this.clock * 1000) / 1000, w: this.weather.k, wi: r2(this.weather.i), snow: r2(this.snow), P, C, E, K, X, Mi, O, fl: this.fragLimit, ts: this.teams ? this.teamScore : 0, re: this.roundEnd ? r2(this.roundEnd - this.time) : 0 };
   }
 
   flushEvents() {

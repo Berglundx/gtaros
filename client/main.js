@@ -4,15 +4,16 @@ import { CAR_TYPES, CAR, MAT, clamp, lerp, angDiff, carColor } from '../shared/c
 import { stepCar, collideCars, moveWalker, circleVsCar, carCircles } from '../shared/physics.js';
 import { Renderer } from './render.js';
 import { Audio } from './audio.js';
-import { NetLink, LocalLink } from './net.js';
+import { NetLink, LocalLink, HostLink, GuestLink, PROTO, newCode } from './net.js';
 import { Autopilot } from './autopilot.js';
 import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, PICKUP_COLORS, PICKUP_NAMES, startAmmo, makeProjectile, stepProjectile } from '../shared/weapons.js';
 import { drawGlyph } from './sprites.js';
+import { TEAM_NAMES } from '../shared/sim.js';
 import { PROP, PROP_INFO } from '../shared/props.js';
 import { CAR_WEAPONS, SHOP_COLORS, SHOP_LABEL } from '../shared/shops.js';
 
 const $ = id => document.getElementById(id);
-const INTERP_DELAY = 0.12;
+const TEAM_HUE = ['#ff5a5a', '#41b8ff'];
 
 class Game {
   constructor(map, name) {
@@ -43,26 +44,71 @@ class Game {
     this.renderer.onThunder = () => this.audio.thunder();
   }
 
-  async connect(online) {
+  // mode: 'server' (Node server), 'host', 'guest' or 'solo'. Returns an error text when it had to fall back to solo.
+  async connect(mode, o = {}) {
     const onMsg = m => this.onMsg(m);
-    if (online) {
+    let err = null;
+    if (mode === 'server') {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       try {
         this.link = new NetLink(`${proto}//${location.host}/ws`, this.name, onMsg, () => this.toast('Disconnected from server', 5));
         await this.link.ready;
-        return true;
-      } catch { this.toast('No server found - playing offline', 4); }
+        return null;
+      } catch { err = 'No server found'; }
+    } else if (mode === 'host') {
+      const l = new HostLink(this.map, this.name, onMsg, o.opts || {}, o.room, o.code);
+      try { await l.start(); this.link = l; this._bgTicker(); return null; }
+      catch (e) { err = 'Could not host: ' + e.message; }
+    } else if (mode === 'guest') {
+      const l = new GuestLink(o.room, o.code, this.name, onMsg, reason => this._hostLost(reason));
+      try { await l.ready; this.link = l; return null; }
+      catch (e) { err = 'Could not join: ' + e.message; }
     }
-    this.link = new LocalLink(this.map, this.name, onMsg);
-    return false;
+    this.link = new LocalLink(this.map, this.name, onMsg, o.opts || {});
+    return err;
+  }
+
+  // the host's browser runs everyone's world: keep it ticking while its tab is in the background
+  // (animation frames stop there; a worker's timer keeps going)
+  _bgTicker() {
+    try {
+      const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 40)'], { type: 'text/javascript' })));
+      let last = performance.now();
+      w.onmessage = () => {
+        const now = performance.now();
+        if (!document.hidden) { last = now; return; }
+        const dt = Math.min(0.25, (now - last) / 1000); last = now;
+        try { this.link.update(dt); } catch (e) { console.error(e); }
+      };
+    } catch {}
+  }
+
+  // the game we joined has ended: carry on alone in a fresh world of our own
+  _hostLost(reason) {
+    this.bigText('HOST LEFT', '#ff4fd8');
+    this.toast(reason + '. Carrying on offline', 6);
+    setTimeout(() => {
+      const me = this.me;
+      if (me.car) this._leaveCar(false);
+      this.snaps = []; this.offset = null; this.roster = new Map(); this.view = { cars: [], peds: [], players: [] };
+      this.link = new LocalLink(this.map, this.name, m => this.onMsg(m), this.opts || {});
+    }, 2500);
   }
 
   // ------------------------------------------------------------------ messages
   onMsg(m) {
     const me = this.me;
     switch (m.type) {
-      case 'welcome': me.id = m.id; me.x = m.x; me.y = m.y; me.color = m.color; this.cam.x = m.x; this.cam.y = m.y; this.fragLimit = m.fragLimit || 10; break;
-      case 'roster': this.roster = new Map(m.players.map(([id, name, color, bot]) => [id, { name, color, bot: !!bot }])); this._scoreboard(); break;
+      case 'welcome':
+        me.id = m.id; me.x = m.x; me.y = m.y; me.color = m.color; this.cam.x = m.x; this.cam.y = m.y; this.fragLimit = m.fragLimit || 10;
+        this.opts = { cops: m.cops !== false, teams: !!m.teams }; me.team = m.team ?? -1;
+        $('wanted').style.display = this.opts.cops ? '' : 'none';
+        if (this.opts.teams) setTimeout(() => this.toast(`You are on the ${TEAM_NAMES[me.team]} team · no friendly fire`, 4), 600);
+        break;
+      case 'roster':
+        this.roster = new Map(m.players.map(([id, name, color, bot, team]) => [id, { name, color, bot: !!bot, team: team ?? -1 }]));
+        { const r = this.roster.get(me.id); if (r) { me.team = r.team; me.color = r.color; } }
+        this._scoreboard(); break;
       case 'got': this._got(m.k, m.n); break;
       case 'bought': {
         const c = me.car; if (!c) break;
@@ -75,8 +121,9 @@ class Game {
       }
       case 'win': {
         this.winT = 8;
-        const mine = m.id === me.id;
-        this.bigText(mine ? 'YOU WIN!' : `${m.name.replace(' [BOT]', '')} WINS`, mine ? '#ffe14a' : '#ff4fd8');
+        const mine = m.team != null ? m.team === me.team : m.id === me.id;
+        if (m.team != null) this.bigText(mine ? 'YOUR TEAM WINS!' : `${TEAM_NAMES[m.team]} WINS`, TEAM_HUE[m.team]);
+        else this.bigText(mine ? 'YOU WIN!' : `${m.name.replace(' [BOT]', '')} WINS`, mine ? '#ffe14a' : '#ff4fd8');
         this.toast(`${m.name} reached ${this.fragLimit} frags. New round in 8 s`, 6);
         this.audio.explosion(0.4);
         break;
@@ -126,6 +173,7 @@ class Game {
     if (mine) { this.me.wanted = mine[6]; this.me.money = mine[9]; this.me.kills = mine[10]; }
     this.pickups = (s.K || []).filter(k => !(this.pendingPick.get(k[0]) > this.time));
     if (s.fl) this.fragLimit = s.fl;
+    this.teamScore = s.ts || null;
     for (const [id, x, y, a] of s.X || []) { const k = this.knocked.get(id); if (!k) this.knocked.set(id, { x, y, a, vx: 0, vy: 0, va: 0, seen: this.time }); else { if (!k.vx && !k.vy) { k.x = x; k.y = y; k.a = a; } k.seen = this.time; } }
     for (const [id, k] of this.knocked) if (this.time - (k.seen || this.time) > 3 && Math.hypot(k.x - this.me.x, k.y - this.me.y) < 120) this.knocked.delete(id); // respawned
     this.mines = s.Mi || []; this.oils = s.O || [];
@@ -248,7 +296,7 @@ class Game {
   _interp() {
     const now = performance.now() / 1000;
     if (!this.snaps.length) return;
-    const rt = now + this.offset - INTERP_DELAY;
+    const rt = now + this.offset - (this.link.interp || 0.12);
     let a = this.snaps[0], b = this.snaps[0];
     for (let i = 0; i < this.snaps.length - 1; i++) if (this.snaps[i].t <= rt && this.snaps[i + 1].t >= rt) { a = this.snaps[i]; b = this.snaps[i + 1]; break; }
     const last = this.snaps[this.snaps.length - 1];
@@ -282,7 +330,7 @@ class Game {
     for (const [id, pb] of b.pl) {
       if (id === me.id) continue;
       const pa = a.pl.get(id) || pb, r = this.roster.get(id) || { name: '?', color: '#fff' };
-      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10], lv: pb[12] | 0 });
+      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10], lv: pb[12] | 0, team: pb[13] ?? -1, mate: this.isMate(id) });
     }
     this.view = { cars, peds, players };
   }
@@ -394,11 +442,11 @@ class Game {
     }
     const l = Math.hypot(mx, my);
     const inWater = map.waterAt(me);
-    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 9.5 : 7; // runs by default, Shift sprints
+    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 12 : 9.5; // always runs; Shift sprints flat out
     if (l) {
       mx /= l; my /= l;
       moveWalker(me, mx * speed * dt, my * speed * dt, map);
-      me.anim += dt * speed * 3;
+      me.anim += dt * speed * 2.6;
       if (inWater && Math.random() < dt * 4) R.splash(me.x, me.y);
       if (this.snow > 0.4 && !inWater && (me._fs = (me._fs || 0) + dt * speed) > 0.7) { me._fs = 0; R.addDecal({ k: 'foot', x: me.x + Math.sin(me.a) * 0.15 * ((me.anim | 0) % 2 ? 1 : -1), y: me.y - Math.cos(me.a) * 0.15 * ((me.anim | 0) % 2 ? 1 : -1), r: 0.2 }); }
     } else me.anim = 0;
@@ -712,7 +760,7 @@ class Game {
       }
       for (const p of players) {
         if (p.dead || p.car >= 0) continue;
-        if (circleVsCar(p.x, p.y, 0.35, c, p.lv) && !(p._hitT > this.time)) { p._hitT = this.time + 1; R.blood(p.x, p.y, 8); this.audio.thud(1); this.link.send({ type: 'hit', k: 'player', id: p.id, how: 'car', dmg: sp * 5, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) }); }
+        if (!p.mate && circleVsCar(p.x, p.y, 0.35, c, p.lv) && !(p._hitT > this.time)) { p._hitT = this.time + 1; R.blood(p.x, p.y, 8); this.audio.thud(1); this.link.send({ type: 'hit', k: 'player', id: p.id, how: 'car', dmg: sp * 5, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) }); }
       }
     }
     // fire / explosion
@@ -832,8 +880,15 @@ class Game {
     me.car = null;
   }
 
+  // same team as me (team games only)
+  isMate(id) {
+    if (!this.opts || !this.opts.teams || id === this.me.id) return false;
+    const r = this.roster.get(id); return !!r && r.team >= 0 && r.team === this.me.team;
+  }
+
   _damage(amount, by, toCar) {
     const me = this.me; if (me.dead || !(amount > 0)) return;
+    if (by && this.isMate(by)) return; // no friendly fire
     if (toCar && me.car) { me.car.hp -= amount * (CAR_TYPES[me.car.t].armor || 1); return; }
     const ab = Math.min(me.armor, amount * 0.6); me.armor -= ab; amount -= ab;
     me.hp -= amount;
@@ -917,7 +972,11 @@ class Game {
       let lead = null;
       for (const p of snap.P) if (!lead || p[10] > lead[10]) lead = p;
       const lr = lead && this.roster.get(lead[0]);
-      $('frags').innerHTML = `FRAGS ${me.kills}/${this.fragLimit}` + (lr && lead[10] > 0 ? `<br><span class="lead">LEADER: <span style="color:${lr.color}">${esc(lr.name.replace(' [BOT]', ''))}</span> ${lead[10]}</span>` : '');
+      if (this.teamScore) {
+        const ts = this.teamScore, t = me.team;
+        $('frags').innerHTML = `<span style="color:${TEAM_HUE[0]}">RED ${ts[0]}</span> · <span style="color:${TEAM_HUE[1]}">BLUE ${ts[1]}</span> / ${this.fragLimit}` +
+          `<br><span class="lead">YOU: ${t >= 0 ? TEAM_NAMES[t] : '?'} TEAM · ${me.kills} FRAGS</span>`;
+      } else $('frags').innerHTML = `FRAGS ${me.kills}/${this.fragLimit}` + (lr && lead[10] > 0 ? `<br><span class="lead">LEADER: <span style="color:${lr.color}">${esc(lr.name.replace(' [BOT]', ''))}</span> ${lead[10]}</span>` : '');
     }
     $('money').textContent = '$' + String(me.money).padStart(7, '0');
     const stars = Math.floor(me.wanted + 0.001);
@@ -934,17 +993,23 @@ class Game {
       $('carhp').style.width = clamp(c.hp / CAR_TYPES[c.t].hp * 100, 0, 100) + '%';
       $('carname').textContent = CAR_TYPES[c.t].name.toUpperCase();
     }
-    $('netinfo').textContent = this.link.online ? `ONLINE · ${this.roster.size} player${this.roster.size === 1 ? '' : 's'}` : 'OFFLINE';
+    const humans = [...this.roster.values()].filter(r => !r.bot).length;
+    $('netinfo').textContent = (this.link.code ? `GAME ${this.link.code} · ` : '') + (this.link.online ? `ONLINE · ${humans} player${humans === 1 ? '' : 's'}` : 'OFFLINE') +
+      (this.opts && !this.opts.cops ? ' · NO COPS' : '') + (this.opts && this.opts.teams ? ' · TEAMS' : '');
     if (this.key('Tab')) this._scoreboard();
   }
 
   _scoreboard() {
     const snap = this.snaps[this.snaps.length - 1];
-    const rows = [...this.roster.entries()].sort((a, b) => ((snap && snap.pl.get(b[0])) || [])[10] - ((snap && snap.pl.get(a[0])) || [])[10]).map(([id, r]) => {
+    const teams = !!(this.opts && this.opts.teams), cops = !this.opts || this.opts.cops;
+    const fr = id => ((snap && snap.pl.get(id)) || [])[10] || 0;
+    const rows = [...this.roster.entries()].sort((a, b) => (teams ? a[1].team - b[1].team : 0) || fr(b[0]) - fr(a[0])).map(([id, r]) => {
       const p = snap && snap.pl.get(id);
-      return `<tr><td style="color:${r.color}">${esc(r.name)}${id === this.me.id ? ' (you)' : ''}</td><td>$${p ? p[9] : 0}</td><td>${p ? p[10] : 0}</td><td>${'★'.repeat(p ? Math.floor(p[6]) : 0)}</td></tr>`;
+      return `<tr><td style="color:${r.color}">${esc(r.name)}${id === this.me.id ? ' (you)' : ''}</td>${teams ? `<td style="color:${TEAM_HUE[r.team] || '#fff'}">${TEAM_NAMES[r.team] || ''}</td>` : ''}<td>$${p ? p[9] : 0}</td><td>${p ? p[10] : 0}</td>${cops ? `<td>${'★'.repeat(p ? Math.floor(p[6]) : 0)}</td>` : ''}</tr>`;
     });
-    $('scores').innerHTML = `<div style="text-align:center;margin-bottom:8px">DEATHMATCH · FIRST TO ${this.fragLimit}</div><table><tr><th>Player</th><th>Cash</th><th>Frags</th><th>Wanted</th></tr>${rows.join('')}</table>`;
+    const ts = this.teamScore;
+    const head = teams ? `TEAM DEATHMATCH · FIRST TEAM TO ${this.fragLimit}` + (ts ? `<br><span style="color:${TEAM_HUE[0]}">RED ${ts[0]}</span> · <span style="color:${TEAM_HUE[1]}">BLUE ${ts[1]}</span>` : '') : `DEATHMATCH · FIRST TO ${this.fragLimit}`;
+    $('scores').innerHTML = `<div style="text-align:center;margin-bottom:8px;line-height:1.8">${head}${cops ? '' : '<br><span style="color:#9b93c9">NO COPS</span>'}</div><table><tr><th>Player</th>${teams ? '<th>Team</th>' : ''}<th>Cash</th><th>Frags</th>${cops ? '<th>Wanted</th>' : ''}</tr>${rows.join('')}</table>`;
   }
 
   _buildMinimap() {
@@ -1051,22 +1116,86 @@ async function boot() {
   nameIn.value = saved || 'Player' + Math.floor(Math.random() * 900 + 100);
   const isServer = location.protocol.startsWith('http') && location.pathname.includes('/client/'); // served by server/server.js
   if (!isServer) $('online').style.display = 'none';
-  const start = async (online, auto = false) => {
+
+  // ---- game options (cops, teams, bots), remembered between visits
+  const opts = { cops: true, teams: false, bots: 3 };
+  try { Object.assign(opts, JSON.parse(localStorage.getItem('aros-opts') || '{}')); } catch {}
+  const BOTS = [0, 1, 2, 3, 5, 7];
+  const showOpts = () => {
+    $('optcops').textContent = 'COPS: ' + (opts.cops ? 'ON' : 'OFF');
+    $('optcops').classList.toggle('off', !opts.cops);
+    $('optteams').textContent = opts.teams ? 'MODE: TEAMS' : 'MODE: EVERY MAN FOR HIMSELF';
+    $('optbots').textContent = 'BOTS: ' + opts.bots;
+    try { localStorage.setItem('aros-opts', JSON.stringify(opts)); } catch {}
+  };
+  $('optcops').onclick = () => { opts.cops = !opts.cops; showOpts(); };
+  $('optteams').onclick = () => { opts.teams = !opts.teams; showOpts(); };
+  $('optbots').onclick = () => { opts.bots = BOTS[(BOTS.indexOf(opts.bots) + 1) % BOTS.length]; showOpts(); };
+  showOpts();
+
+  // ---- the shared room (only where the page runs as a claude.ai artifact)
+  let room = null, roomDone = false;
+  const mpNote = $('mpnote');
+  const roomP = (window.claude && typeof window.claude.use === 'function') ? window.claude.use('room').catch(() => null) : Promise.resolve(null);
+  mpNote.textContent = 'Connecting to the game lobby…';
+  $('host').disabled = $('join').disabled = true;
+  roomP.then(r => {
+    room = r; roomDone = true;
+    $('host').disabled = $('join').disabled = !r;
+    mpNote.textContent = r ? 'HOST a game with your options, or JOIN one that someone else is hosting'
+      : isServer ? 'PLAY ONLINE joins everyone on this server' : 'Multiplayer works on the shared claude.ai page, or with the game server (npm start)';
+    if (r) r.onPeers(() => { if ($('lobby').style.display === 'flex') listGames(); });
+  });
+  setTimeout(() => { if (!roomDone) mpNote.textContent = 'Still connecting to the lobby…'; }, 8000);
+
+  let started = false;
+  const start = async (mode, extra = {}, auto = false) => {
+    if (started) return; started = true;
     const name = nameIn.value.trim().slice(0, 16) || 'Player';
     try { localStorage.setItem('aros-name', name); } catch {}
-    $('menu').style.display = 'none'; $('hud').style.display = 'block';
+    status.textContent = mode === 'guest' ? `Joining game ${extra.code}…` : mode === 'host' ? 'Opening your game…' : mode === 'server' ? 'Connecting…' : '';
     const game = new Game(map, name);
     window.game = game;
     game.audio.init();
-    await game.connect(online);
+    const err = await game.connect(mode, { opts: { ...opts }, room, ...extra });
+    status.textContent = '';
+    $('menu').style.display = 'none'; $('hud').style.display = 'block';
+    if (err) game.toast(err + ' · playing offline', 6);
+    if (mode === 'host' && !err) {
+      game.bigText('GAME ' + extra.code, '#41e2ff');
+      game.toast(`Your game is open: friends press JOIN GAME and pick ${extra.code}`, 8);
+    }
     if (auto) game.setAuto(true);
     game.loop();
   };
-  $('online').onclick = () => start(true);
-  $('autoplay').onclick = () => start(isServer, true);
-  $('offline').onclick = () => start(false);
-  nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') start(isServer); });
+
+  // ---- join list: games advertised in the lobby
+  const listGames = () => {
+    const el = $('games');
+    const hosts = room ? room.peers().filter(p => !p.sameTab && p.presence && p.presence.host && p.presence.host.v === PROTO) : [];
+    el.textContent = '';
+    if (!hosts.length) { const d = document.createElement('div'); d.className = 'none'; d.textContent = 'No open games yet. Ask a friend to HOST one, or type their code.'; el.append(d); return; }
+    for (const p of hosts) {
+      const h = p.presence.host, b = document.createElement('button');
+      const full = (h.n | 0) >= (h.max | 0 || 8);
+      b.textContent = `${String(h.code || '').slice(0, 4)} · ${String(h.name || 'Someone').slice(0, 16)} · ${h.n | 0}/${h.max | 0 || 8}${h.teams ? ' · TEAMS' : ''}${h.cops ? '' : ' · NO COPS'}`;
+      b.disabled = full;
+      b.onclick = () => start('guest', { code: String(h.code) });
+      el.append(b);
+    }
+  };
+  $('host').onclick = () => start('host', { code: newCode() });
+  $('join').onclick = () => { $('lobby').style.display = 'flex'; listGames(); $('code').focus(); };
+  $('lobbyback').onclick = () => { $('lobby').style.display = 'none'; };
+  const joinCode = () => { const c = $('code').value.trim().toUpperCase().replace(/[^A-Z]/g, ''); if (c.length === 4) start('guest', { code: c }); else $('code').focus(); };
+  $('codego').onclick = joinCode;
+  $('code').addEventListener('keydown', e => { if (e.key === 'Enter') joinCode(); });
+
+  $('online').onclick = () => start('server');
+  $('autoplay').onclick = () => start(isServer ? 'server' : 'solo', {}, true);
+  $('offline').onclick = () => start('solo');
+  nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') start(isServer ? 'server' : 'solo'); });
   const q = new URLSearchParams(location.search);
-  if (q.has('autostart')) start(q.get('autostart') === 'online', q.has('auto'));
+  if (q.has('autostart')) start(q.get('autostart') === 'online' ? 'server' : 'solo', {}, q.has('auto'));
 }
 boot();

@@ -17,14 +17,37 @@ npm start               # → http://localhost:8080/
 Open the URL, pick a name and press **PLAY ONLINE**. Friends on the same network connect to
 `http://<your-ip>:8080/`. To play over the internet, run the server on any host with Node 18+
 and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on `/ws`).
-`BOTS=3` sets how many bots join (default 3), and `FRAG_LIMIT=10` sets the score that wins a round.
+`BOTS=3` sets how many bots join (default 3), `FRAG_LIMIT=10` sets the score that wins a round,
+`COPS=0` turns the police off and `TEAMS=1` plays red against blue.
+
+### Host and join (no server needed)
+
+On the published claude.ai page, one player presses **HOST GAME** and their browser runs the
+whole world. Everyone else who has the page open presses **JOIN GAME** and picks the game from
+the list, or types its four-letter code (shown at the top right of the host's screen). Up to
+8 players per game; several games can run at once.
+
+The options row under the buttons applies to the games you host and to solo play:
+
+- **COPS: ON / OFF**: with cops off there is no police and no wanted level.
+- **MODE**: every man for himself, or **TEAMS** (red against blue). Teammates can't hurt each
+  other, wear their team's colours, are marked ▲ above their heads, and the first team to
+  20 frags wins the round. Bots fill the smaller team.
+- **BOTS**: 0 to 7 bots.
+
+Hosting needs edit access to the page (the owner always has it); anyone the page is shared
+with can join. Keep the host's tab open: when the host leaves, everyone else carries on alone.
+The host's world keeps running while its tab is in the background, but browsers may slow it
+down there.
+Guests send their moves as room presence and the host answers each one with compressed snapshots
+(about 2–3 KB, 15 times a second for one guest, down to 4 for seven) on the page's room channel.
 
 **WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
 flees the police, picks up weapons, hunts the other players, buys car guns at the workshops. **Tap or click the screen** during autoplay to jump to a random place: usually
 a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget, Gideonsberg, Ramström on Brandthovdagatan…), sometimes a random street.
 Tap **STOP AUTOPLAY** or press a movement key to take over.
 
-**PLAY OFFLINE** runs the entire world simulation inside the browser, so no server is needed.
+**PLAY SOLO** runs the entire world simulation inside the browser, so no server is needed.
 `tools/build_web.sh` produces a static `dist/` folder of that single-player version that can be
 hosted anywhere.
 
@@ -32,8 +55,8 @@ hosted anywhere.
 
 | Key | Action |
 | --- | --- |
-| WASD / arrows | walk / drive |
-| Shift | sprint (you run by default) |
+| WASD / arrows | run / drive |
+| Shift | sprint flat out (you always run) |
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
 | F / Ctrl / left click | shoot (mouse aims on foot) / fire the car's weapon |
@@ -43,7 +66,7 @@ hosted anywhere.
 | G | siren (in a police car) |
 | M | city map |
 | Tab | player list |
-| T | skip one hour |
+| T | skip one hour (for everyone in the game) |
 | K | sound on/off |
 | P | autoplay on/off (the AI plays for you) |
 | click / tap (in autoplay) | jump to a new place |
@@ -91,7 +114,7 @@ in the city (a new place every game): it
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
   parked cars.
-- **Wanted level**: crimes raise your stars. Police cars path-find to you with A*, then officers
+- **Wanted level** (unless cops are off): crimes raise your stars. Police cars path-find to you with A*, then officers
   jump out and chase on foot (BFS flow field through the real streets). At 3+ stars they shoot.
   You get BUSTED if they catch you, and the stars fade if you lie low.
 - **Weapons**: 180 glowing crates are scattered across the city (more of them near the centre)
@@ -100,6 +123,7 @@ in the city (a new place every game): it
 - **Deathmatch**: the first player to reach the frag limit (10 by default) wins the round, then a
   new round starts. Arrows at the screen edge point to every other player with their distance,
   a kill feed and a scoreboard (Tab) show the score, and bots fill up the server.
+  In team games the red and blue frags count together, and the first team to 20 wins.
 - **Landmarks**: Domkyrkan (brick nave, copper roof and the tall green spire), Skrapan (81 m
   glass tower with a neon crown), Stadshuset with its tower, Skatteskrapan, Västerås slott,
   Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
@@ -134,8 +158,8 @@ in the city (a new place every game): it
 
   The names and addresses are real Västerås businesses (from the Overture places data); the game
   is not affiliated with any of them.
-- **Multiplayer**: an authoritative Node server runs traffic, pedestrians, police, weather and
-  the clock. Clients predict their own player and car, interpolate everything else, and only
+- **Multiplayer**: an authoritative world (the Node server, or the host's browser) runs traffic,
+  pedestrians, police and the clock. Clients predict their own player and car, interpolate everything else, and only
   receive what is within 170 m.
 
 ## How it is built

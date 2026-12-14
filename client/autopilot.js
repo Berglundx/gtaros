@@ -36,7 +36,7 @@ export class Autopilot {
     const me = this.g.me, map = this.g.map;
     let best = null, bd = range;
     for (const p of players) {
-      if (p.dead) continue;
+      if (p.dead || p.mate) continue;
       const d = Math.hypot(p.x - me.x, p.y - me.y);
       if (d < bd && map.raycast(me.x, me.y, (p.x - me.x) / d, (p.y - me.y) / d, d) >= d - 0.5) { bd = d; best = p; }
     }
@@ -269,7 +269,7 @@ export class Autopilot {
     if (car.cw && car.ca > 0) {
       const fwd = car.cw <= 2 || car.cw === 5;
       for (const p of players) {
-        if (p.dead) continue;
+        if (p.dead || p.mate) continue;
         const ox = p.x - car.x, oy = p.y - car.y, f = ox * ca + oy * sa, l = Math.abs(-ox * sa + oy * ca);
         if (fwd ? (f > 3 && f < 40 && l < 2.5 + f * 0.05) : (f < -3 && f > -25 && l < 4)) fire = true;
       }

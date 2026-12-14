@@ -23,9 +23,11 @@ const world = new World(map, {
   seed: Date.now() & 0xffff,
   bots: process.env.BOTS !== undefined ? +process.env.BOTS : 3,
   fragLimit: +process.env.FRAG_LIMIT || 10,
+  cops: process.env.COPS !== '0',          // COPS=0: no police
+  teams: process.env.TEAMS === '1',        // TEAMS=1: red vs blue
   send(pid, msg) { const ws = sockets.get(pid); if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); },
 });
-console.log(`Parked cars: ${world.parkedCount} · pickups: ${world.pickups.size} · bots: ${[...world.players.values()].filter(p => p.bot).length} · first to ${world.fragLimit} frags`);
+console.log(`Parked cars: ${world.parkedCount} · pickups: ${world.pickups.size} · bots: ${[...world.players.values()].filter(p => p.bot).length} · first to ${world.fragLimit} frags${world.teams ? ' (team)' : ''} · cops ${world.cops ? 'on' : 'off'}`);
 
 // ---------------------------------------------------------------- static files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',

@@ -779,7 +779,8 @@ export class Renderer {
     for (const p of v.players) {
       if (p.isMe || !inView(p.x, p.y, 30) || p.dead) continue;
       const X = tx(p.x) * this.scale, Y = (ty(p.y) - 15) * this.scale;
-      sc.fillStyle = 'rgba(0,0,0,0.7)'; sc.fillText(p.name, X + 2, Y + 2); sc.fillStyle = p.color; sc.fillText(p.name, X, Y);
+      const label = p.mate ? '▲ ' + p.name : p.name; // teammates get a marker
+      sc.fillStyle = 'rgba(0,0,0,0.7)'; sc.fillText(label, X + 2, Y + 2); sc.fillStyle = p.color; sc.fillText(label, X, Y);
     }
   }
 

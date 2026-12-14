@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AROS CITY — Västerås</title>
-<meta name="claude:search" content="A top-down pixel-art car game set in a real map of Västerås city centre, Sweden, in the style of classic overhead crime and driving games. You walk the streets, steal cars, outrun the police and explore roads and buildings built from OpenStreetMap data. It has glowing night lighting, neon and a midsummer day-night cycle.">
+<meta name="claude:search" content="A top-down pixel-art car game set in a real map of Västerås city centre, Sweden, in the style of classic overhead crime and driving games. You run the streets, steal cars, outrun the police and explore roads and buildings built from OpenStreetMap data. Friends can host and join multiplayer games, free-for-all or in red and blue teams, with or without cops. It has glowing summer-dusk lighting and neon.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <style>
@@ -31,6 +31,22 @@
   #menu button#offline { border-color: var(--pink); box-shadow: 0 0 14px rgba(255,79,216,.35); }
   #menu button#offline:hover { background: var(--pink); }
   #status { font-size: 11px; color: #aaa; min-height: 14px; }
+  #menu button#host { border-color: #7dff5a; box-shadow: 0 0 14px rgba(125,255,90,.35); }
+  #menu button#host:hover { background: #7dff5a; color: #000; }
+  #menu button:disabled { opacity: .35; cursor: default; background: #14102a; color: #fff; }
+  #menu .opts button.opt { font-size: 9px; padding: 10px 12px; min-height: 44px; border-color: #4b3c86; box-shadow: none; color: #cfc8ff; }
+  #menu .opts button.opt.off { color: #ff8a8a; border-color: #8a3c4b; }
+  #menu .opts button.opt:hover { background: #4b3c86; color: #fff; }
+  #mpnote { font-size: 8px; color: #9b93c9; text-align: center; max-width: 560px; line-height: 1.8; padding: 0 14px; min-height: 14px; }
+  #lobby { display: none; position: fixed; inset: 0; z-index: 12; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: rgba(7,6,15,.94); padding: 20px; }
+  #lobby .ttl { font-size: 16px; color: var(--cyan); text-shadow: 0 0 10px var(--cyan); }
+  #games { display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); max-height: 50vh; overflow-y: auto; }
+  #games button { font-size: 10px; text-align: left; line-height: 1.6; }
+  #games .none { font-size: 9px; color: #9b93c9; text-align: center; line-height: 2; }
+  #lobby .code { display: flex; gap: 10px; }
+  #lobby .code input { width: 140px; text-transform: uppercase; letter-spacing: 6px; }
+  #menu button#lobbyback { border-color: #4b3c86; box-shadow: none; }
   #keys { font-size: 9px; line-height: 2; color: #9b93c9; text-align: center; max-width: 720px; padding: 0 14px; }
   #keys b { color: var(--yellow); font-weight: normal; }
   .attr { position: fixed; bottom: 8px; font-size: 8px; color: #5d5880; font-family: ui-monospace, monospace; }
@@ -122,14 +138,14 @@
   <div id="place"><div class="t"></div><div class="s"></div></div>
   <div id="netinfo"></div>
   <div id="help">
-    <b>WASD / ARROWS</b> walk · drive<br>
+    <b>WASD / ARROWS</b> run · drive<br>
     <b>SHIFT</b> sprint · <b>SPACE</b> handbrake<br>
     <b>E / ENTER</b> steal car · get out<br>
     <b>F / CTRL / CLICK</b> shoot (mouse aims)<br>
     <b>Z / X / WHEEL / 1-9</b> switch weapon<br>
     <b>Q</b> horn · <b>G</b> police siren<br>
     <b>M</b> map · <b>TAB</b> players<br>
-    <b>T</b> +1 hour<br>
+    <b>T</b> +1 hour (for everyone)<br>
     <b>P</b> autoplay (AI plays) · <b>K</b> sound<br>
     <b>H</b> hide help
   </div>
@@ -153,9 +169,23 @@
   <div class="row"><input id="name" maxlength="16" placeholder="Your name" autocomplete="off"></div>
   <div class="row">
     <button id="online">▶ PLAY ONLINE</button>
-    <button id="offline">▶ PLAY OFFLINE</button>
+    <button id="offline">▶ PLAY SOLO</button>
+    <button id="host">⌂ HOST GAME</button>
+    <button id="join">⇢ JOIN GAME</button>
   </div>
+  <div class="row opts">
+    <button id="optcops" class="opt">COPS: ON</button>
+    <button id="optteams" class="opt">MODE: EVERY MAN FOR HIMSELF</button>
+    <button id="optbots" class="opt">BOTS: 3</button>
+  </div>
+  <div id="mpnote"></div>
   <div class="row"><button id="autoplay">◉ WATCH AUTOPLAY</button></div>
+  <div id="lobby">
+    <div class="ttl">OPEN GAMES</div>
+    <div id="games"></div>
+    <div class="code"><input id="code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" aria-label="Game code"><button id="codego">JOIN</button></div>
+    <button id="lobbyback">✕ BACK</button>
+  </div>
   <div id="keys"><b>WASD</b> move/drive · <b>E</b> steal car · <b>F</b>/click shoot · <b>Z/X</b> weapon · <b>SPACE</b> handbrake · <b>SHIFT</b> sprint · <b>Q</b> horn · <b>M</b> map · <b>T</b> time · <b>H</b> help</div>
   <div class="attr">Map data © OpenStreetMap contributors · Overture Maps Foundation (ODbL)</div>
 </div>
