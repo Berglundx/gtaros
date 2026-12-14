@@ -116,7 +116,9 @@ in the city (a new place every game): it
   parked cars.
 - **Wanted level** (unless cops are off): crimes raise your stars. Police cars path-find to you with A*, then officers
   jump out and chase on foot (BFS flow field through the real streets). At 3+ stars they shoot.
-  You get BUSTED if they catch you, and the stars fade if you lie low.
+  You get BUSTED if they catch you, and the stars fade if you lie low for 15 s.
+  Police are kept rare: about one car in 80 in traffic is a patrol, and a chase sends one
+  police car per star, four at most.
 - **Weapons**: 180 glowing crates are scattered across the city (more of them near the centre)
   and respawn after 30 s: pistol, machine gun, shotgun, electro gun, flamethrower, rocket
   launcher, grenades, molotovs, plus health and body armour. Your arsenal resets when you die.

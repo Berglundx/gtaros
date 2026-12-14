@@ -455,7 +455,7 @@ export class World {
 
   _crime(p, amount) {
     if (!this.cops) return; // no police in this game: nobody comes after you
-    p.wanted = clamp(p.wanted + amount, 0, 5);
+    p.wanted = clamp(p.wanted + amount * 0.75, 0, 5); // crimes count a bit less: fewer stars, fewer cops
     p.lastCrime = this.time;
   }
 
@@ -565,7 +565,7 @@ export class World {
       if (d < minD) continue;
       const [v, w] = g.adj[u][Math.floor(this.R() * g.adj[u].length)];
       let t = police ? CAR.police : this._randType(w >= 11);
-      if (!police && this.cops && this.R() < 0.03) t = CAR.police;
+      if (!police && this.cops && this.R() < 0.012) t = CAR.police; // the odd patrol car
       const a = Math.atan2(g.y(v) - g.y(u), g.x(v) - g.x(u));
       const off = this._laneOffset(g, u, v);
       const car = this._makeCar(t, g.x(u) - Math.sin(a) * off, g.y(u) + Math.cos(a) * off, a);
@@ -814,8 +814,8 @@ export class World {
 
     // wanted decay + busted
     for (const p of players) {
-      if (p.wanted > 0 && this.time - p.lastCrime > 22) {
-        p.wanted = Math.max(0, p.wanted - dt / 14);
+      if (p.wanted > 0 && this.time - p.lastCrime > 15) {
+        p.wanted = Math.max(0, p.wanted - dt / 10);
       }
       if (p.wanted >= 1 && p.car < 0 && !p.dead) {
         for (const c of carList) {
@@ -849,14 +849,14 @@ export class World {
       for (const e of this.peds.values()) { if (Math.hypot(e.x - p.x, e.y - p.y) < 160) peds++; if (e.chase === p.id) cops += 0.5; }
       if (traffic < 26) this._spawnTraffic(p.x, p.y);
       if (peds < 45) { this._spawnPed(p.x, p.y); this._spawnPed(p.x, p.y); }
-      const wantCops = Math.floor(p.wanted) >= 1 ? Math.min(2 + Math.floor(p.wanted) * 2, 9) : 0;
+      const wantCops = Math.floor(p.wanted) >= 1 ? Math.min(Math.floor(p.wanted), 4) : 0; // 1 car per star, at most 4
       if (cops < wantCops) {
         const c = this._spawnTraffic(p.x, p.y, true, p.id);
         if (c) c.siren = true;
       }
       // existing patrol police notice a wanted player
       if (p.wanted >= 1) for (const c of this.cars.values())
-        if (c.t === CAR.police && c.drv === 'ai' && c.ai && c.ai.chase == null && Math.hypot(c.x - p.x, c.y - p.y) < 90) { c.ai.chase = p.id; c.siren = true; }
+        if (c.t === CAR.police && c.drv === 'ai' && c.ai && c.ai.chase == null && Math.hypot(c.x - p.x, c.y - p.y) < 55) { c.ai.chase = p.id; c.siren = true; }
     }
     // cap total cars
     if (this.cars.size > 700) for (const c of this.cars.values()) if (c.drv === null && !c.keep && !near(c.x, c.y, 300)) { this.cars.delete(c.id); if (this.cars.size < 650) break; }
