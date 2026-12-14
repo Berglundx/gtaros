@@ -90,7 +90,7 @@ export class GameMap {
       if (d.k === 2) continue; // railway decks are never walked or driven on
       if (z < this._qLow) this._qLow = z;
       const dz = Math.abs(z - this._lvZ);
-      if (dz < bestDz) { bestDz = dz; this._qNear = z; this._qDeck = d; }
+      if (dz < bestDz) { bestDz = dz; this._qNear = z; this._qDeck = d; this._qEx = ex; this._qEy = ey; }
     }
   }
   enter(e) { this._lv = e.lv | 0; this._lvZ = e.z || 0; }
@@ -101,8 +101,14 @@ export class GameMap {
     if (key < 0) { if (e.lv) { e.lv = 0; e.z = 0; } return; }
     this._lv = e.lv | 0; this._lvZ = e.lv ? e.z || 0 : 0;
     this._deckQ(e.x, e.y, key);
-    if (!e.lv) { if (this._qLow < 1.6) { e.lv = 1; e.z = this._qLow; } }
+    // from a painted ground road only step onto a deck that is nearly flush with it: a road that
+    // runs beside or under the low end of a ramp keeps its traffic on the ground
+    if (!e.lv) { if (this._qLow < (this._onRoad(e.x, e.y) ? 1.0 : 1.6)) { e.lv = 1; e.z = this._qLow; } }
     else if (this._qNear < 0) { e.lv = 0; e.z = 0; }
+    // still low on a ramp, at its edge, heading off it over a ground road: that is the other branch of
+    // a fork where a ramp and a ground road leave the same junction, so drop back to the ground
+    else if (this._qNear >= 1.0 && this._qNear < 1.45 && e.vx !== undefined && Math.hypot(this._qEx, this._qEy) > this._qDeck.w * 0.45 &&
+      -(this._qEx * e.vx + this._qEy * e.vy) > 0.3 * Math.hypot(this._qEx, this._qEy) && this._onRoad(e.x, e.y)) { e.lv = 0; e.z = 0; }
     else e.z = this._qNear;
     this._lvZ = e.z || 0;
   }
@@ -146,7 +152,13 @@ export class GameMap {
     }
     if (key < 0) return g;
     this._deckQ(x, y, key);
-    return this._qBlock || g;
+    return (this._qBlock && !this._onRoad(x, y)) || g; // ground roads always pass under
+  }
+  _onRoad(x, y) {
+    const cx = (x / this.cell) | 0, cy = (y / this.cell) | 0;
+    if (cx < 0 || cy < 0 || cx >= this.w || cy >= this.h) return false;
+    const m = this.grid[cy * this.w + cx]; // roads and the pavements and kerbs along them
+    return m === MAT.ROAD || m === MAT.MARK || m === MAT.CROSSING || m === MAT.SIDEWALK || m === MAT.CURB;
   }
   water(x, y) { return this.mat(x, y) === MAT.WATER; }
   isRoad(x, y) { const m = this.mat(x, y); return m === MAT.ROAD || m === MAT.MARK || m === MAT.CROSSING; }

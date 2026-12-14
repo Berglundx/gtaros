@@ -6,7 +6,7 @@ Outputs:
 
 Usage: python3 tools/build_map.py data-raw data
 """
-import sys, json, math, gzip, hashlib, collections
+import sys, os, json, math, gzip, hashlib, collections
 import pyarrow.parquet as pq
 import shapely
 from shapely.geometry import Polygon, MultiPolygon, LineString, box
@@ -175,14 +175,18 @@ def bridge_ranges(s):
         else: out.append(list(r))
     return out
 
-EXT = 28  # metres of approach ramp (embankment) taken from the road on each side of a bridge
+EXT = 40  # metres of approach ramp (embankment) taken from the road on each side of a bridge
 def split_pieces(s):
     g = s['geom']; L = g.length; rs = bridge_ranges(s)
     if not rs or L < 1: return [(g, 0, (0, 0))]
     # widen each bridge range by the approach ramps, never past the neighbouring bridge or the segment end
+    # junctions along the segment (other roads join there): a ramp never runs past one, so a road
+    # that branches off just before a bridge stays clear of its embankment
+    conn = sorted(c.get('at') or 0.0 for c in (s.get('connectors') or []) if 1e-6 < (c.get('at') or 0.0) < 1 - 1e-6)
     ws = []
     for i, (a, b, lv) in enumerate(rs):
         lo = rs[i - 1][1] if i else 0.0; hi = rs[i + 1][0] if i + 1 < len(rs) else 1.0
+        lo = max([lo] + [c for c in conn if c < a - 1e-6]); hi = min([hi] + [c for c in conn if c > b + 1e-6])
         ea = min((a - lo) * L / (2 if i else 1), EXT); eb = min((hi - b) * L / (2 if i + 1 < len(rs) else 1), EXT)
         ws.append([a - ea / L, b + eb / L, lv, ea, eb])
     out = []; t = 0.0
@@ -220,8 +224,15 @@ for i, r in enumerate(car_pieces):
     cs = r['geom'].coords; a, b = nk(cs[0]), nk(cs[-1]); L = r['geom'].length
     adjn[a].append((b, L, i)); adjn[b].append((a, L, i))
 ec = elev_ends(car_pieces)
+pname = lambda r: ((r.get('names') or {}).get('primary') if r.get('names') else None)
+endname = {}
+for r in car_pieces:
+    if r['lv']:
+        cs = r['geom'].coords
+        for e in (nk(cs[0]), nk(cs[-1])): endname[e] = pname(r)
 raised = 0
 for src in [k for k, n in ec.items() if n == 1]:
+    sname = endname.get(src)
     dist = {src: 0}; prev = {}; hq = [(0, src)]; hit = None
     while hq:
         d, u = heapq.heappop(hq)
@@ -229,7 +240,9 @@ for src in [k for k, n in ec.items() if n == 1]:
         if u != src and ec.get(u, 0): hit = u; break
         for v, L, i in adjn[u]:
             nd = d + L
-            if nd <= 100 and nd < dist.get(v, 1e9): dist[v] = nd; prev[v] = (u, i); heapq.heappush(hq, (nd, v))
+            # a whole interchange ring stays up: up to 300 m along pieces named like the bridge itself
+            lim = 300 if sname and pname(car_pieces[i]) == sname else 100
+            if nd <= lim and nd < dist.get(v, 1e9): dist[v] = nd; prev[v] = (u, i); heapq.heappush(hq, (nd, v))
     if hit is None or hit == src: continue
     u = hit
     while u != src:
@@ -244,7 +257,7 @@ for r in all_roads:
     g = r['geom']; L = g.length; cs = g.coords
     up0 = ec.get(nk(cs[0]), 0) >= 2; up1 = ec.get(nk(cs[-1]), 0) >= 2
     if not (up0 or up1): newp.append(r); continue
-    RL = 34.0
+    RL = 46.0
     if up0 and up1 or L <= RL * 1.2:
         q = dict(r); q['lv'] = 1; q['ext'] = (0 if up0 else L / 2, 0 if up1 else L / 2); newp.append(q); ramps += 1; continue
     if up0:
@@ -256,6 +269,11 @@ for r in all_roads:
     newp += [q, rest]; ramps += 1
 all_roads = newp
 print('raised connectors', raised, 'junction ramps', ramps)
+if os.environ.get('DBG_AT'):
+    qx, qy = map(float, os.environ['DBG_AT'].split(','))
+    for r in all_roads:
+        cs = r['geom'].coords
+        if r['geom'].distance(shapely.Point(qx, qy)) < 4: print('DBG piece', r['class'], pname(r), 'lv', r['lv'], 'len', round(r['geom'].length), 'from', [round(v) for v in cs[0]], 'to', [round(v) for v in cs[-1]], 'conn', [round(c.get('at') or 0, 3) for c in (r.get('connectors') or [])], 'ext', r.get('ext'))
 roads = [r for r in all_roads if not r['lv']]          # ground pieces: rasterised as before
 rails = [r for r in all_rails if not r['lv']]
 for s in rails:
@@ -484,40 +502,86 @@ def piece_h(r):
 clH = collections.defaultdict(float); clOver = collections.defaultdict(bool); clLen = collections.defaultdict(float)
 for i, r in enumerate(bpieces):
     h, o = piece_h(r); c = find(i); clH[c] = max(clH[c], h); clOver[c] |= o; clLen[c] += r['geom'].length
+# Heights are solved over the whole raised network, not piece by piece, so every structure lands
+# on the ground wherever a ground road joins it and nothing ends in mid-air:
+#  - a deck node where a ground road of its kind joins (or a loose end) is pinned to 0 m
+#  - elsewhere the deck rises at most RAMP_GRADE per metre of travel along the network from the
+#    nearest pinned node, up to the structure's height H
+# Car decks only land where a car road joins (a footpath meeting a roundabout does not pull it down).
+RAMP_GRADE = 0.16
+def netkind(r):
+    if r['class'] == '_rail': return 'rail'
+    return 'foot' if r['class'] in FOOTC else 'car'
+groundN = {'car': set(), 'foot': set(), 'rail': set()}
+for r in roads:
+    cs = r['geom'].coords
+    for e in (endk(cs[0]), endk(cs[-1])):
+        if r['class'] in CAR: groundN['car'].add(e); groundN['foot'].add(e)
+        elif r['class'] in ROADW: groundN['foot'].add(e)
+for r in rails:
+    cs = r['geom'].coords
+    for e in (endk(cs[0]), endk(cs[-1])): groundN['rail'].add(e)
+nadj = collections.defaultdict(list)   # (kind, node) -> [(kind, other node, length)]
+ndeg = collections.Counter()
+for r in bpieces:
+    k = netkind(r); cs = r['geom'].coords; a, b = (k, endk(cs[0])), (k, endk(cs[-1])); L = r['geom'].length
+    nadj[a].append((b, L)); nadj[b].append((a, L)); ndeg[a] += 1; ndeg[b] += 1
+# foot decks that share a node with car decks (sidewalks along a raised road) follow the car deck
+for (k, e) in list(nadj):
+    if k == 'foot' and ('car', e) in nadj: nadj[(k, e)].append((('car', e), 0.0)); nadj[('car', e)].append(((k, e), 0.0))
+# junctions (3+ deck ends meet) get a flat plateau so roads that split there stay level with each other
+PLAT = 8.0
+plat = lambda node: PLAT if len([1 for v, L in nadj[node] if L > 0]) >= 3 else 0.0
+D = {}
+hq = []
+for node in nadj:
+    k, e = node
+    if e in groundN[k] or len(nadj[node]) == 1:   # a ground road joins here, or a loose end
+        D[node] = 0.0; hq.append((0.0, node))
+heapq.heapify(hq)
+while hq:
+    d, u = heapq.heappop(hq)
+    if d > D.get(u, 1e18): continue
+    for v, L in nadj[u]:
+        nd = d + (max(0.0, L - plat(u) - plat(v)) if L > 0 else 0.0)
+        if nd < D.get(v, 1e18): D[v] = nd; heapq.heappush(hq, (nd, v))
 decks = []
+low_cross = 0
 for bi, r in enumerate(bpieces):
     g = r['geom']; L = g.length
     rail = r['class'] == '_rail'
     if not g.intersects(clip): continue
-    cs = list(g.coords)
-    a0 = ends[(endk(cs[0]), rail)] == 1; a1 = ends[(endk(cs[-1]), rail)] == 1  # anchored on the ground?
-    lv = r['lv']; ea, eb = r['ext']; cl = find(bi); over = clOver[cl]
-    H = clH[cl]
-    core = max(1.0, L - ea - eb)
-    span = core if (a0 and a1) else core * 2
-    if not over: H = min(H, max(1.2, clLen[cl] * 0.12))
-    Rin = min(14.0, 0.3 * span)
-    R0 = max(ea, Rin, H / 0.3); R1 = max(eb, Rin, H / 0.3)  # keep ramps at or below a 30 % grade
-    if a0 and a1 and R0 + R1 > L: f = L / (R0 + R1); R0 *= f; R1 *= f
+    k = netkind(r); cs = list(g.coords)
+    na, nb = (k, endk(cs[0])), (k, endk(cs[-1]))
+    da, db = D.get(na, 0.0), D.get(nb, 0.0)
+    pa, pb = (plat(na), plat(nb)) if L > plat(na) + plat(nb) + 2 else (0.0, 0.0)
+    zat = lambda d: min(H, RAMP_GRADE * min(da + max(0.0, d - pa), db + max(0.0, L - d - pb)))
+    cl = find(bi); H = clH[cl]
+    if not clOver[cl]: H = min(H, max(1.2, clLen[cl] * 0.12))
     n = max(1, int(math.ceil(L / 4)))
     pts, zs = [], []
     for i in range(n + 1):
         d = L * i / n; q = g.interpolate(d)
-        z = H
-        if a0: z = min(z, H * d / R0)
-        if a1: z = min(z, H * (L - d) / R1)
+        z = zat(d)
         pts += [round(q.x, 2), round(q.y, 2)]; zs.append(round(z, 2))
-    if rail: hw, sw, k = 2.4, 0, 2
+    if clOver[cl] and k != 'foot':
+        for j in under_tree.query(g):
+            x = g.intersection(under_geoms[j])
+            if x.is_empty or x.geom_type != 'Point': continue
+            dd = g.project(x)
+            if zat(dd) < 4.5: low_cross += 1
+    if rail: hw, sw, kk = 2.4, 0, 2
     else:
         c = r['class']; hw = ROADW[c] / 2
         sw = 2.2 if c in SIDEWALKED else 0
-        k = 1 if c in FOOTC else 0
-    dk = {'p': pts, 'z': zs, 'w': hw, 's': sw, 'k': k}
+        kk = 1 if c in FOOTC else 0
+    dk = {'p': pts, 'z': zs, 'w': hw, 's': sw, 'k': kk}
     if not rail:
         dk['c'] = r['class']
         nm = (r['names'] or {}).get('primary') if r.get('names') else None
         if nm: dk['n'] = nm
     decks.append(dk)
+print('deck crossings over a road/rail that end up below 4.5 m:', low_cross)
 print('decks', len(decks), 'over roads/rails', sum(1 for d in decks if max(d['z']) >= 6))
 
 # ---------------- terrain (Copernicus GLO-30) ----------------

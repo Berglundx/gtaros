@@ -30,7 +30,7 @@ export const CAR_TYPES = [
 // Tuning: everyday cars are quicker and much tougher than the table above (bullets alone take a while)
 for (const t of CAR_TYPES) {
   if (t.cannon) continue;
-  if (t.key !== 'epa' && t.key !== 'tractor') { t.maxSpeed = Math.round(t.maxSpeed * 1.3); t.accel = +(t.accel * 1.35).toFixed(1); t.brake = Math.round(t.brake * 1.15); }
+  if (t.key !== 'epa' && t.key !== 'tractor') { t.maxSpeed = Math.round(t.maxSpeed * 1.55); t.accel = +(t.accel * 1.35).toFixed(1); t.brake = Math.round(t.brake * 1.15); }
   t.hp = Math.round(t.hp * 1.8);
 }
 export const CAR = Object.fromEntries(CAR_TYPES.map((t, i) => [t.key, i]));

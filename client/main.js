@@ -388,8 +388,12 @@ class Game {
     } else if (me.car) this._drive(dt, cars, peds, players);
     else this._walk(dt, cars, peds, players);
 
-    // snow tracks for remote cars
-    if (this.snow > 0.3) for (const c of cars) if (Math.hypot(c.vx, c.vy) > 1.5 && Math.abs(c.x - this.cam.x) < 70 && Math.abs(c.y - this.cam.y) < 50) this._tyreMarks(c, 'track');
+    // tyre tracks behind every other car near the camera (not up on bridges: decals live on the ground)
+    for (const c of cars) {
+      if (c.lv || c.sunk || Math.abs(c.x - this.cam.x) > 75 || Math.abs(c.y - this.cam.y) > 55) continue;
+      if (this.tracks.size > 400) this.tracks.clear();
+      if (Math.hypot(c.vx, c.vy) > 1.5) this._tyreMarks(c, this._treadKind(c)); else this.tracks.delete(c.id);
+    }
 
     // send state
     this.sendT -= dt;
@@ -734,7 +738,7 @@ class Game {
     // tyre marks
     if (c.bloodT > 0) { c.bloodT -= dt; if (sp > 1) this._tyreMarks(c, 'btrack'); }
     else if (skid && sp > 3) this._tyreMarks(c, 'skid');
-    else if (this.snow > 0.3 && sp > 1) this._tyreMarks(c, 'track');
+    else if (sp > 1 && !c.lv && !c.water) this._tyreMarks(c, this._treadKind(c));
     else this.tracks.delete(c.id);
     this.audio.skid(skid && sp > 4);
     // water
@@ -833,6 +837,13 @@ class Game {
     }
   }
 
+  // rolling tracks: faint rubber on hard surfaces, ruts on grass, dirt and sand
+  _treadKind(c) {
+    if (this.snow > 0.3) return 'track';
+    const m = this.map.mat(c.x, c.y);
+    return (m === MAT.GRASS || m === MAT.PARK || m === MAT.FOREST || m === MAT.DIRT || m === MAT.SAND || m === MAT.PITCH) ? 'rut' : 'tread';
+  }
+
   _tyreMarks(c, kind) {
     const T = CAR_TYPES[c.t], ca = Math.cos(c.a), sa = Math.sin(c.a);
     const hl = -T.len / 2 + 0.8, hw = T.wid / 2 - 0.35;
@@ -840,7 +851,7 @@ class Game {
     const prev = this.tracks.get(c.id);
     if (prev && prev.k === kind) {
       const d = Math.hypot(w[0][0] - prev.w[0][0], w[0][1] - prev.w[0][1]);
-      if (d < (kind === 'track' ? 0.9 : 0.35)) return;
+      if (d < (kind === 'track' || kind === 'rut' ? 0.9 : kind === 'tread' ? 1.4 : 0.35)) return;
       if (d < 4) for (let i = 0; i < 2; i++) this.renderer.addDecal({ k: kind, x0: prev.w[i][0], y0: prev.w[i][1], x: w[i][0], y: w[i][1], r: 1 });
     }
     this.tracks.set(c.id, { k: kind, w });

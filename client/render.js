@@ -7,6 +7,8 @@ import { SHOP_COLORS, SHOP_LABEL, CAR_WEAPONS } from '../shared/shops.js';
 
 const CH = 32;            // chunk size (m)
 const CPX = CH * PPM;     // chunk size (px)
+// tyre mark colours: skids, snow tracks, bloody tracks, faint rolling rubber, ruts in soft ground
+const TRACK_INK = { skid: 'rgba(14,14,16,0.45)', track: 'rgba(110,116,128,0.55)', btrack: 'rgba(120,8,10,0.6)', tread: 'rgba(12,12,14,0.13)', rut: 'rgba(52,38,22,0.42)' };
 const FACADES = [[196, 160, 96], [176, 92, 64], [214, 204, 180], [150, 146, 140], [188, 120, 80], [226, 196, 130], [130, 128, 134], [206, 176, 150], [120, 70, 56], [232, 226, 210]];
 const NEON = ['#ff3fd0', '#36f0ff', '#ffe040', '#7cff4a', '#ff6a2a', '#a070ff'];
 
@@ -229,9 +231,9 @@ export class Renderer {
 
   _paintDecal(g, d, cx, cy) {
     const ox = cx * CPX, oy = cy * CPX;
-    if (d.k === 'skid' || d.k === 'track' || d.k === 'btrack') {
-      g.strokeStyle = d.k === 'skid' ? 'rgba(14,14,16,0.45)' : d.k === 'btrack' ? 'rgba(120,8,10,0.6)' : 'rgba(110,116,128,0.55)';
-      g.lineWidth = 1; g.beginPath();
+    if (d.k === 'skid' || d.k === 'track' || d.k === 'btrack' || d.k === 'tread' || d.k === 'rut') {
+      g.strokeStyle = TRACK_INK[d.k];
+      g.lineWidth = d.k === 'rut' ? 2 : 1; g.beginPath();
       g.moveTo(Math.round(d.x0 * PPM - ox) + 0.5, Math.round(d.y0 * PPM - oy) + 0.5); g.lineTo(Math.round(d.x * PPM - ox) + 0.5, Math.round(d.y * PPM - oy) + 0.5); g.stroke();
     } else if (d.k === 'blood') {
       for (let i = 0; i < 26; i++) {
@@ -833,16 +835,17 @@ export class Renderer {
   _drawDecks(decks, o) {
     const { ctx, tx, ty, S, Hc, camX, camY } = o, W2 = this.W / 2, H2 = this.H / 2;
     const P = (x, y, z) => { const k = Hc / (Hc - z); return [(x - camX) * S * k + W2, (y - camY) * S * k + H2]; };
-    const path = (d, z0, off, dz = 0) => { // polyline at height z+dz, shifted sideways by off metres
-      const p = d.p, n = p.length / 2;
+    const path = (d, z0, off, dz = 0, minZ = -1) => { // polyline at height z+dz, shifted sideways by off metres; gaps where the deck is below minZ
+      const p = d.p, n = p.length / 2; let pen = false;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
+        if (d.z[i] < minZ && (i === n - 1 || d.z[i + 1] < minZ)) { pen = false; continue; }
         const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
         let nx = -(p[2 * b + 1] - p[2 * a + 1]), ny = p[2 * b] - p[2 * a]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
         const z = z0 === null ? 0 : Math.max(0, d.z[i] + dz * Math.min(1, d.z[i]));
         const sx = z0 === null ? d.z[i] * 0.35 : 0, sy = z0 === null ? d.z[i] * 0.55 : 0; // ground shadow offset
         const [X, Y] = P(p[2 * i] + nx * off + sx, p[2 * i + 1] + ny * off + sy, z);
-        i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+        pen ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); pen = true;
       }
     };
     const snow = clamp(o.snow || 0, 0, 1);
@@ -865,7 +868,7 @@ export class Renderer {
         }
       }
       // girder side (the underside edge seen in perspective), then the deck surface
-      ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#77777e'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -1.1); ctx.stroke();
+      ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#77777e'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -1.1, 0.9); ctx.stroke();
       ctx.strokeStyle = d.k === 2 ? '#3a342e' : '#5e5e66'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -0.15); ctx.stroke();
       // where this deck joins another one up in the air, round off the joint so no wedge-shaped gap shows
       const joint = (i, r, col) => { if (d.z[i] < 0.5) return; const [X, Y] = P(p[2 * i], p[2 * i + 1], d.z[i]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, r * S * kt, 0, 6.283); ctx.fill(); };
@@ -885,8 +888,8 @@ export class Renderer {
       // railings: posts line at the deck edge and a rail 1 m up
       ctx.lineWidth = 1;
       for (const sd of [-hw, hw]) {
-        ctx.strokeStyle = 'rgba(40,40,46,0.9)'; path(d, 1, sd); ctx.stroke();
-        ctx.strokeStyle = d.k === 2 ? 'rgba(150,150,140,0.9)' : 'rgba(205,208,214,0.95)'; path(d, 1, sd, 1); ctx.stroke();
+        ctx.strokeStyle = 'rgba(40,40,46,0.9)'; path(d, 1, sd, 0, 0.8); ctx.stroke();
+        ctx.strokeStyle = d.k === 2 ? 'rgba(150,150,140,0.9)' : 'rgba(205,208,214,0.95)'; path(d, 1, sd, 1, 0.8); ctx.stroke();
       }
     }
     ctx.restore();

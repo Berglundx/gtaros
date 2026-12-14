@@ -18,10 +18,13 @@ export function stepCar(car, inp, map, dt) {
   const snow = map.snow || 0; // 0..1 set by weather on client/server
 
   // engine / brakes
-  const top = T.maxSpeed * (offroad ? 0.6 : 1);
+  if (inWater) inp = EMPTY; // the engine drowns
+  const top = T.maxSpeed * (offroad ? 0.75 : 1);
   if (inp.th > 0) {
     if (vf < -0.5) vf += T.brake * dt * inp.th;
-    else vf += T.accel * inp.th * dt * Math.max(0, 1 - vf / top);
+    // strong pull from a standstill that fades as the car nears its top speed: the last
+    // stretch to full speed takes a long, straight run
+    else vf += T.accel * inp.th * dt * Math.pow(Math.max(0, 1 - vf / top), 1.8);
   } else if (inp.th < 0) {
     if (vf > 0.5) vf += T.brake * dt * inp.th;
     else vf += T.accel * 0.6 * inp.th * dt * Math.max(0, 1 + vf / (top * 0.3));
@@ -29,13 +32,13 @@ export function stepCar(car, inp, map, dt) {
   // hills: gravity along the terrain slope (decks are level enough to ignore)
   if (!car.lv) { const [gx, gy] = map.slope(car.x, car.y); vf -= 9.81 * (gx * c + gy * s) * dt; }
   // drag + rolling resistance
-  vf -= vf * (offroad ? 0.9 : 0.12) * dt;
+  vf -= vf * (offroad ? 0.15 : 0.02) * dt;
   const roll = (inp.th === 0 ? 2.2 : 0.6) * dt;
   vf = Math.abs(vf) < roll ? 0 : vf - Math.sign(vf) * roll;
   if (inp.hb) { const b = 9 * dt; vf = Math.abs(vf) < b ? 0 : vf - Math.sign(vf) * b; }
 
   // lateral grip (handbrake & snow => drift)
-  let grip = T.grip * (inp.hb ? 0.15 : 1) * (1 - snow * 0.55) * (offroad ? 0.8 : 1);
+  let grip = T.grip * (inp.hb ? 0.15 : 1) * (1 - snow * 0.55) * (offroad ? 0.85 : 1);
   vr *= Math.exp(-grip * dt);
 
   // steering
@@ -50,7 +53,10 @@ export function stepCar(car, inp, map, dt) {
   car.vx = c * vf - s * vr; car.vy = s * vf + c * vr;
 
   if (inWater) {
-    car.vx *= Math.exp(-3 * dt); car.vy *= Math.exp(-3 * dt); car.av *= Math.exp(-3 * dt);
+    // water stops a car dead within a car length or two
+    const k = Math.exp(-9 * dt);
+    car.vx *= k; car.vy *= k; car.av *= k;
+    if (Math.hypot(car.vx, car.vy) < 0.4) { car.vx = 0; car.vy = 0; car.av = 0; }
     car.water = (car.water || 0) + dt;
     if (car.water > 2.5) { car.hp = 0; car.sunk = true; }
   } else car.water = 0;
