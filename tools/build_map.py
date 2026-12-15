@@ -337,14 +337,44 @@ print('crossings', crossings)
 # ---------------- buildings ----------------
 ROOFS = ['#4a4c55', '#5b3d36', '#6e4a3c', '#3c4650', '#56585e', '#7a6a5a', '#41403f', '#64707a', '#7b4b3a', '#5f5348']
 buildings = []
+# buildings that sit across a drivable road (bad footprints, arcades, mismatched sources) are left out
+_rb = [s['geom'].buffer(ROADW[s['class']] * 0.3, cap_style=2) for s in roads if s['class'] in CAR and s['class'] != 'service']
+_rtree = shapely.STRtree(_rb)
+_rb2 = [s['geom'].buffer(ROADW[s['class']] * 0.55, cap_style=2) for s in roads if s['class'] in CAR and s['class'] != 'service']
+_rl = [s['geom'] for s in roads if s['class'] in CAR and s['class'] != 'service']
+def through(i, g):   # the road enters and leaves the building (not a dead end inside it)
+    d = _rl[i].difference(g)
+    return not d.is_empty and len(getattr(d, 'geoms', [d])) >= 2
+dropped = carved = 0
+def blocks_road(g):
+    hit = 0.0
+    for i in _rtree.query(g):
+        hit += g.intersection(_rb[i]).area
+        if hit > 6 and (hit > 0.08 * g.area or hit > 25): return True
+    return False
 for r in read('building'):
     if r.get('is_underground'): continue
     if r['class'] == 'roof': continue
     g = r['geom'].intersection(clip)
     if g.is_empty: continue
-    polys = list(g.geoms) if hasattr(g, 'geoms') else [g]
-    for g in polys:
+    polys0 = list(g.geoms) if hasattr(g, 'geoms') else [g]
+    polys = []
+    for g in polys0:
         if g.geom_type != 'Polygon' or g.area < 6: continue
+        if blocks_road(g):
+            if g.area < 600:          # small building on the road: leave it out
+                dropped += 1
+                if os.environ.get("DBG_DROP"): print("DROP", round(g.centroid.x), round(g.centroid.y), round(g.area), r["class"], (r.get("names") or {}).get("primary"))
+                continue
+            # large building: cut a passage where the road runs through it
+            ths = [i for i in _rtree.query(g) if through(i, g)]
+            if not ths: polys.append(g); continue
+            cut = shapely.union_all([_rb2[i] for i in ths])
+            g2 = g.difference(cut); carved += 1
+            if os.environ.get("DBG_DROP"): print("CARVE", round(g.centroid.x), round(g.centroid.y), round(g.area), round(g2.area), (r.get("names") or {}).get("primary"))
+            polys += [p for p in (list(g2.geoms) if hasattr(g2, 'geoms') else [g2]) if p.geom_type == 'Polygon' and p.area >= 20]
+        else: polys.append(g)
+    for g in polys:
         fill_poly(g, M['BUILDING'])
         g = g.simplify(0.35, preserve_topology=True)
         area = g.area
@@ -378,7 +408,7 @@ for r in read('building'):
         b = {'r': rings, 'h': round(h, 1), 'c': roof, 'k': cls}
         if name: b['n'] = name
         buildings.append(b)
-print('buildings', len(buildings))
+print('buildings', len(buildings), 'dropped over roads', dropped, 'carved', carved)
 
 # ---------------- graphs ----------------
 def build_graph(segs_, classes, want_oneway):

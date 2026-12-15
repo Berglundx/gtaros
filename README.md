@@ -89,7 +89,8 @@ hosted anywhere.
   interchanges (Emausmotet, Skallbergsmotet, Korsängsmotet, the Kungsängsgatan ramps) have their
   heights solved as one network: slip roads climb at a steady 16 % grade from the ground roads
   they leave, flatten into level plateaus where ramps meet the ring, and you can drive every
-  route through them.
+  route through them. Buildings whose footprint lies across a drivable road are left out of the
+  map (large ones get a passage cut through instead), so no street dead-ends in a wall.
 - **Pseudo-3D pixel art**: buildings are extruded with perspective like the classic top-down
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
   generated pixel by pixel from the map.
@@ -114,10 +115,11 @@ in the city (a new place every game): it
   is nearly indestructible, crushes cars and lamp posts, and its turret (mouse, or Z / X) fires
   120 mm shells. Stealing it earns you 3 stars straight away, and it returns a few minutes after
   it is destroyed.
-  Cars are fast: a Volvo 240 does about 150 km/h and a Saab 900 Turbo about 220, but the last
+  Cars are fast: a Volvo 240 does about 160 km/h and a Saab 900 Turbo about 245, but the last
   part of the top speed comes slowly. Grass and dirt slow you to about 75 km/h, and a car that
   drives into water stalls and stops dead. Every car leaves tyre marks: faint rubber on asphalt,
-  brown ruts on grass and gravel, and black skids when you brake or drift.
+  brown ruts on grass and gravel, and black skids when you brake or drift. Engines are kept
+  quiet in the mix. People scream when gunfire goes off near them and when they are hit.
 - **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes

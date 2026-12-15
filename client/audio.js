@@ -31,8 +31,8 @@ export class Audio {
     const t = this.ctx.currentTime;
     const gear = speed % 12, f = 45 + gear * 9 + speed * 1.3 + throttle * 15;
     this.eng.frequency.setTargetAtTime(f, t, 0.05); this.eng2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-    this.engF.frequency.setTargetAtTime(300 + throttle * 600 + speed * 10, t, 0.05);
-    this.engG.gain.setTargetAtTime(on ? 0.07 + throttle * 0.05 : 0, t, 0.1);
+    this.engF.frequency.setTargetAtTime(220 + throttle * 380 + speed * 6, t, 0.05);
+    this.engG.gain.setTargetAtTime(on ? 0.028 + throttle * 0.022 : 0, t, 0.15);
   }
   ambience(kind, intensity) {
     if (!this.ctx) return;
@@ -73,6 +73,31 @@ export class Audio {
   thunder() { setTimeout(() => this._noiseBurst(3, 140, 0.8), 400 + Math.random() * 1500); }
   crash(vol = 1) { this._noiseBurst(0.25, 900, 0.5 * vol, 'bandpass', 0.8); }
   thud(vol = 1) { if (!this.ctx) return; this._tone('sine', 140, 45, 0.18, 0.35 * vol); this._noiseBurst(0.08, 400, 0.35 * vol); }
+  // A synthesised human scream: a buzzy voice source through two vowel formants, with a pitch
+  // swoop and vibrato. seed picks the voice (low or high, vowel); pain = short and sharp,
+  // otherwise a longer panicked scream.
+  scream(vol = 1, seed = Math.random() * 1e6, pain = false) {
+    if (!this.ctx || vol < 0.03) return;
+    const now = this.ctx.currentTime;
+    if (now < (this._scrT || 0)) return;            // never a wall of screams
+    this._scrT = now + (pain ? 0.12 : 0.3);
+    const c = this.ctx, t = now + Math.random() * 0.05, r = (k) => ((Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+    const high = r(1) < 0.55, f0 = (high ? 520 : 300) * (0.85 + r(2) * 0.35), dur = pain ? 0.35 + r(3) * 0.2 : 0.7 + r(3) * 0.6;
+    const vow = [[850, 1250], [700, 1700], [600, 1000], [950, 1500]][(r(4) * 4) | 0], fk = high ? 1.15 : 1;
+    const o = c.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0 * 0.75, t); o.frequency.exponentialRampToValueAtTime(f0 * (pain ? 1.3 : 1.15), t + 0.08);
+    o.frequency.setValueAtTime(f0 * (pain ? 1.3 : 1.15), t + dur * 0.5); o.frequency.exponentialRampToValueAtTime(f0 * (pain ? 0.7 : 0.85), t + dur);
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 5.5 + r(5) * 3; lg.gain.value = f0 * 0.035;
+    lfo.connect(lg); lg.connect(o.frequency);
+    const out = c.createGain(); out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.11 * vol, t + 0.04);
+    out.gain.setValueAtTime(0.11 * vol, t + dur * 0.65); out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    for (const [fr, q, g] of [[vow[0] * fk, 7, 1], [vow[1] * fk, 9, 0.6], [3000, 4, 0.15]]) {
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fr; bp.Q.value = q;
+      const bg = c.createGain(); bg.gain.value = g * 3; o.connect(bp); bp.connect(bg); bg.connect(out);
+    }
+    out.connect(this.master); o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    this._noiseBurst(dur * 0.6, 2600, 0.03 * vol, 'bandpass', 1.5); // breath
+  }
   splat(vol = 1) { this._noiseBurst(0.15, 500, 0.5 * vol); }
   splash(vol = 1) { this._noiseBurst(0.6, 800, 0.4 * vol, 'bandpass'); }
   door(vol = 1) { this._noiseBurst(0.08, 300, 0.4 * vol, 'bandpass', 3); }

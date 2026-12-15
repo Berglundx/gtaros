@@ -204,6 +204,7 @@ class Game {
       case 'shop': R.sparks(e.x, e.y, 16, '#fff'); break;
       case 'bump': if (d < 60) { A.thud(vol); if (!this.killed.has(e.id)) R.blood(e.x, e.y, 3); } break;
       case 'splat': case 'shot_ped': case 'burn':
+        if (e.k !== 'splat' && d < 90) A.scream(vol, e.id, true);
         if (!this.killed.has(e.id)) { R.blood(e.x, e.y, e.k === 'splat' ? 16 : 8); A.splat(vol); } break;
       case 'explode': {
         const r = e.r || 7, dm = e.dm || 110;
@@ -226,10 +227,20 @@ class Game {
     }
   }
 
+  // People within earshot of gunfire scream as they run (a couple at most, nearest first).
+  _panicScreams(x, y) {
+    if (Math.hypot(x - this.me.x, y - this.me.y) > 90) return;
+    const near = this.view.peds.filter(p => p.st !== 2 && Math.hypot(p.x - x, p.y - y) < 28);
+    if (!near.length || Math.random() < 0.35) return;
+    const p = near[(Math.random() * near.length) | 0];
+    this.audio.scream(clamp(1 - Math.hypot(p.x - this.me.x, p.y - this.me.y) / 90, 0, 1) * 0.8, p.id + ((this.time / 4) | 0) * 7);
+  }
+
   _shotFx(e, vol) {
     const R = this.renderer, A = this.audio, w = WEAPONS[e.w === undefined ? W.pistol : e.w] || WEAPONS[1];
     const shots = e.s || [[e.a, e.d || 30]];
     if (w.kind === 'melee') return;
+    this._panicScreams(e.x, e.y);
     if (w.kind === 'electro') { R.bolt(e.x, e.y, e.tx ?? e.x + Math.cos(shots[0][0]) * shots[0][1], e.ty ?? e.y + Math.sin(shots[0][0]) * shots[0][1]); A.zap(vol); return; }
     if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0]); A.flame(vol); return; }
     R.muzzle(e.x, e.y, shots[0][0]);
@@ -534,7 +545,7 @@ class Game {
   _fire(w, cars, peds, players) {
     const me = this.me, R = this.renderer, A = this.audio;
     const sx = me.x + Math.cos(me.a) * 0.5, sy = me.y + Math.sin(me.a) * 0.5;
-    const send = (shots, hits, extra = {}) => this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...extra });
+    const send = (shots, hits, extra = {}) => { if (WEAPONS[me.w].kind !== 'melee') this._panicScreams(sx, sy); this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...extra }); };
     if (w.kind === 'melee') {
       const t = this._cone(me.a, w.range, 0.8, cars, peds, players)[0];
       if (t) { R.blood(t[2], t[3], 3); A.punch(1); send([[me.a, t[0]]], [t[1]]); }
@@ -753,12 +764,12 @@ class Game {
         this.bumped.set(e.id, this.time + 1.2);
         const vx = +c.vx.toFixed(2), vy = +c.vy.toFixed(2);
         if (sp > 6 || e.st === 4) { // splat: the body is thrown down the street
-          this.killed.add(e.id); R.blood(e.x, e.y, 22); R.gore(e.x, e.y, c.vx, c.vy); this.audio.splat(1); this.audio.thud(1);
+          this.killed.add(e.id); R.blood(e.x, e.y, 22); R.gore(e.x, e.y, c.vx, c.vy); this.audio.splat(1); this.audio.thud(1); this.audio.scream(1, e.id, true);
           this.link.send({ type: 'hit', k: 'ped', id: e.id, how: 'car', dmg: 200, vx, vy });
           c.bloodT = 3.5; this.renderer.shake = Math.max(this.renderer.shake, 0.25);
           this._splatCombo(e.x, e.y);
         } else { // bumped over: they get back up and run
-          R.blood(e.x, e.y, 3); this.audio.thud(0.8);
+          R.blood(e.x, e.y, 3); this.audio.thud(0.8); this.audio.scream(0.9, e.id, true);
           this.link.send({ type: 'hit', k: 'ped', id: e.id, how: 'car', dmg: 25, vx, vy });
         }
       }
@@ -814,7 +825,7 @@ class Game {
         const hx = sx + Math.cos(a) * dist, hy = sy + Math.sin(a) * dist;
         if (!hit) R.sparks(hx, hy, 2); else if (hit.k === 'car') R.sparks(hx, hy, 3, '#fff'); else R.blood(hx, hy, 5);
       }
-      this.audio.shot(0.7);
+      this.audio.shot(0.7); this._panicScreams(c.x, c.y);
       this.link.send({ type: 'shoot', x: c.x + ca * T.len / 2, y: c.y + sa * T.len / 2, w: W.mg, shots, hits });
     } else if (cw.key === 'cannon') {
       const ta = c.ta != null ? c.ta : c.a, L = 5.2;
