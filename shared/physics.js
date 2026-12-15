@@ -48,16 +48,16 @@ export function stepCar(car, inp, map, dt) {
   const slipA = vf > 1 ? Math.atan2(Math.abs(vr), vf) : 0;
   let dr = car.drift || 0;
   if (can && (braking || inp.hb) && Math.abs(inp.st) > 0.25 && vf > 7) dr = Math.min(1, dr + dt * 6);      // rear lets go
-  else if (can && dr > 0 && vf > 4 && (slipA > 0.1 || (inp.th > 0 && Math.abs(inp.st) > 0.25)))
-    dr = Math.max(0, dr - dt * (inp.th > 0 && Math.abs(inp.st) > 0.25 ? 0.12 : inp.th > 0 ? 0.35 : 0.7));                                                     // holding the slide
-  else dr = Math.max(0, dr - dt * 3);                                                                          // tyres bite again
+  else if (can && dr > 0 && vf > 4 && (slipA > 0.1 || Math.abs(inp.st) > 0.25))
+    dr = Math.max(0, dr - dt * (inp.th > 0 && Math.abs(inp.st) > 0.25 ? 0.4 : inp.th > 0 ? 1.1 : 1.4)); // short slides                                                     // holding the slide
+  else dr = Math.max(0, dr - dt * 4.5);                                                                        // tyres bite again
   car.drift = dr;
 
   if (dr > 0 && vf > 2) {
     const L = T.len * 0.6, a = L * 0.5, b = L * 0.5, I = a * b * 1.15;
     const env = (1 - snow * 0.55) * (offroad ? 0.8 : 1) * (T.grip / 7.5);
     const FfMax = 14 * env;                                          // front axle grip (m/s^2 of the car)
-    let rear = 1 - dr * (inp.hb ? 0.8 : inp.th < 0 ? 0.76 : inp.th > 0 ? 0.57 : 0.6);
+    let rear = 1 - dr * (inp.hb ? 0.85 : inp.th < 0 ? 0.84 : inp.th > 0 ? 0.66 : 0.68);
     rear += (0.85 - rear) * clamp((slipA - 0.8) / 0.35, 0, 1);       // past ~45-65 deg the tyres catch before a full spin
     const FrMax = 14 * env * rear;
     const C = 75;                                                    // cornering stiffness per axle (per rad)
@@ -75,7 +75,7 @@ export function stepCar(car, inp, map, dt) {
       const cd = Math.cos(delta), sd = Math.sin(delta);
       const dvr = Ff * cd + Fr - vf * r, drr = (a * Ff * cd - b * Fr) / I, dvf = -Ff * sd + vr * r;
       vr += dvr * h; r += drr * h; vf += dvf * h;
-      r *= 1 - 1.4 * h;                                              // yaw damping (no pendulum wobble)
+      r *= 1 - 1.8 * h;                                              // yaw damping (no pendulum wobble)
     }
     car.av = r; car.a += r * dt;
   } else {
