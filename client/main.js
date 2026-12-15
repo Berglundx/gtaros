@@ -910,6 +910,11 @@ class Game {
     if (kind === PROP.LAMP) { R.sparks(x, y, 14, '#fff6c0'); R.sparks(x, y, 6, '#9fd8ff'); this.audio.crash(vol * 0.8); }
     else if (kind === PROP.BIN) { R.debris(x, y, 10, ['#3a5a3a', '#d8d0b0', '#8a6a4a', '#c0c8d0']); R.addDecal({ k: 'litter', x, y, s: Math.random() * 1e4 | 0 }); this.audio.door(vol); }
     else if (kind === PROP.BENCH) { R.debris(x, y, 12, ['#7a5230', '#5a3a20']); this.audio.crash(vol * 0.5); }
+    else if (kind === PROP.FENCE) { R.debris(x, y, 14, ['#b48a52', '#a07a48', '#6e4e2c', '#8e6a40']); this.audio.crash(vol * 0.45); this.audio.door(vol * 0.8); }
+    else if (kind === PROP.CONTAINER) { R.debris(x, y, 16, ['#d8d0b0', '#3a5a8a', '#c0c8d0', '#8a6a4a', '#e8e0c0']); R.addDecal({ k: 'litter', x, y, s: Math.random() * 1e4 | 0 }); R.addDecal({ k: 'litter', x: x + 1, y: y + 0.6, s: Math.random() * 1e4 | 0 }); this.audio.crash(vol); }
+    else if (kind === PROP.CONE) { R.debris(x, y, 3, ['#e85a14', '#f2f2f2']); this.audio.door(vol * 0.5); }
+    else if (kind === PROP.BARRIER) { R.debris(x, y, 8, ['#f0f0f0', '#d02020', '#333']); this.audio.crash(vol * 0.4); }
+    else if (kind === PROP.POSTBOX) { R.debris(x, y, 14, ['#f4f0e4', '#ffffff', '#e8e0c8', '#f0c418']); this.audio.crash(vol * 0.5); } // letters everywhere
     else { R.sparks(x, y, 6); this.audio.crash(vol * 0.6); }
   }
 

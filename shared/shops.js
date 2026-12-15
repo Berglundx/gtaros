@@ -13,11 +13,11 @@ export const CAR_WEAPONS = [
 
 // ll: real address [lon, lat] (Overture places data); the pad snaps to the nearest street
 export const SHOPS = [
-  { name: 'Ramström Bilverkstad', sells: 'cmg', price: 600, ll: [16.60363, 59.61613] },      // Brandthovdagatan 2
+  { name: 'Malma Bilverkstad', sells: 'cmg', price: 600, ll: [16.57861, 59.62648] },         // Markörgatan 12
   { name: 'RW Automotive', sells: 'crocket', price: 1200, ll: [16.56091, 59.61670] },        // Pressverksgatan 4
   { name: 'MekoPartner Bilverkstad', sells: 'mines', price: 800, ll: [16.56393, 59.61730] }, // Malmabergsgatan 23
   { name: 'Preem', sells: 'oil', price: 300, ll: [16.54516, 59.60331] },                     // Lögarängsvägen 1
-  { name: 'Preem Stockholmsvägen', sells: 'oil', price: 300, ll: [16.60157, 59.61362] },     // Stockholmsvägen 128
+  { name: 'Shell Arosvägen', sells: 'oil', price: 300, ll: [16.5335, 59.62345] },            // Arosvägen 43
   { name: 'Däckia', sells: 'respray', price: 200, ll: [16.55607, 59.61253] },                // Östermalmsgatan 1
   { name: 'Mecena Bilservice', sells: 'repair', price: 150, ll: [16.56914, 59.61401] },      // Pilgatan 8
   { name: 'Markörens Bilverkstad', sells: 'repair', price: 150, ll: [16.54776, 59.62485] },  // Emausgatan 35

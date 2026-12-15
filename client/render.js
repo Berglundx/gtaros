@@ -2,7 +2,7 @@
 import { MAT, CAR_TYPES, clamp, lerp, hash2, angDiff } from '../shared/constants.js';
 import { PPM, carWindows, carSprite, pedSprite, treeSprite, glowSprite, coneSprite, pickupSprite, underSprite } from './sprites.js';
 import { PICKUP_COLORS } from '../shared/weapons.js';
-import { PROP } from '../shared/props.js';
+import { PROP, FENCE_LEN } from '../shared/props.js';
 import { SHOP_COLORS, SHOP_LABEL, CAR_WEAPONS } from '../shared/shops.js';
 
 const CH = 32;            // chunk size (m)
@@ -536,9 +536,9 @@ export class Renderer {
         } else if (kind === PROP.BENCH) {
           ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3 * z + 1, -1 * z + 1, 6 * z, 2 * z);
           ctx.fillStyle = kn ? '#5a3e24' : '#7a5230'; ctx.fillRect(-3 * z, -1 * z, 6 * z, 2 * z); ctx.fillStyle = '#3a3a3a'; ctx.fillRect(-3 * z, -1 * z, 1 * z, 2 * z); ctx.fillRect(2 * z, -1 * z, 1 * z, 2 * z);
-        } else {
+        } else if (kind === PROP.BOLLARD) {
           ctx.fillStyle = kn ? '#5a5e66' : '#8a8e96'; ctx.fillRect(kn ? -2 * z : -0.5 * z, -0.5 * z, kn ? 4 * z : 1.5 * z, 1.5 * z);
-        }
+        } else this._drawProp(ctx, kind, kn, S, i);
         ctx.restore();
       }
     }
@@ -912,13 +912,18 @@ export class Renderer {
     const snow = clamp(o.snow || 0, 0, 1);
     const mix = (c, k) => `rgb(${c.map(v => Math.round(v + (228 - v) * k)).join(',')})`;
     ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
-    for (const d of decks) {
-      const hw = d.w + d.s, kt = Hc / (Hc - d.top * 0.7);
-      // shadow on the ground
-      ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = hw * 2 * S; path(d, null, 0); ctx.stroke();
-      // piers every ~16 m where the deck is high
-      const p = d.p, n = p.length / 2;
-      ctx.strokeStyle = '#4a4b50';
+    // Drawn in layers across all decks (not deck by deck) so that pieces of one structure, such
+    // as the segments of a raised roundabout and the ramps joining it, merge into one surface:
+    // no concrete sides or railings of one piece painted across the road of the next.
+    const info = decks.map(d => ({ d, hw: d.w + d.s, kt: Hc / (Hc - d.top * 0.7), n: d.p.length / 2 }));
+    const surfCol = d => d.k === 2 ? mix([104, 92, 78], snow * 0.7) : d.k === 1 ? mix([142, 124, 100], snow * 0.8) : mix([64, 65, 71], snow * 0.55);
+    // 1 shadows on the ground
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    for (const { d, hw } of info) { ctx.lineWidth = hw * 2 * S; path(d, null, 0); ctx.stroke(); }
+    // 2 piers every ~16 m where the deck is high
+    ctx.strokeStyle = '#4a4b50';
+    for (const { d, hw, n } of info) {
+      const p = d.p;
       for (let i = 2; i < n - 2; i += 4) {
         const z = d.z[i]; if (z < 2.5) continue;
         const a = i - 1, b = i + 1; let nx = -(p[2 * b + 1] - p[2 * a + 1]), ny = p[2 * b] - p[2 * a]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
@@ -928,29 +933,41 @@ export class Renderer {
           ctx.lineWidth = 1.4 * S; ctx.beginPath(); ctx.moveTo(tx(x), ty(y)); ctx.lineTo(X1, Y1); ctx.stroke();
         }
       }
-      // girder side (the underside edge seen in perspective), then the deck surface
-      ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#77777e'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -1.1, 0.9); ctx.stroke();
-      ctx.strokeStyle = d.k === 2 ? '#3a342e' : '#5e5e66'; ctx.lineWidth = (hw * 2 + 0.6) * S * kt; path(d, 1, 0, -0.15); ctx.stroke();
-      // where this deck joins another one up in the air, round off the joint so no wedge-shaped gap shows
-      const joint = (i, r, col) => { if (d.z[i] < 0.5) return; const [X, Y] = P(p[2 * i], p[2 * i + 1], d.z[i]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, r * S * kt, 0, 6.283); ctx.fill(); };
-      const surf = d.k === 2 ? mix([104, 92, 78], snow * 0.7) : d.k === 1 ? mix([142, 124, 100], snow * 0.8) : mix([64, 65, 71], snow * 0.55);
-      joint(0, d.k === 2 ? hw : d.w, surf); joint(n - 1, d.k === 2 ? hw : d.w, surf);
+    }
+    // 3 concrete side (the slab edge seen in perspective), only where the deck stands clear of the ground
+    for (const { d, hw, kt } of info) {
+      ctx.strokeStyle = d.k === 2 ? '#4c443c' : '#6e6e75'; ctx.lineWidth = (hw * 2 + 0.4) * S * kt; path(d, 1, 0, -0.9, 1.2); ctx.stroke();
+    }
+    for (const { d, hw, kt } of info) {
+      ctx.strokeStyle = d.k === 2 ? '#3a342e' : '#56565e'; ctx.lineWidth = (hw * 2 + 0.4) * S * kt; path(d, 1, 0, -0.12, 0.6); ctx.stroke();
+    }
+    // 4 railings (posts at the edge, rail 1 m up); the surfaces drawn next cover them wherever
+    // another piece of deck carries on, so only real outer edges keep a railing
+    ctx.lineWidth = 1;
+    for (const { d, hw } of info) {
+      for (const sd of [-hw, hw]) {
+        ctx.strokeStyle = 'rgba(40,40,46,0.9)'; path(d, 1, sd, 0, 1.2); ctx.stroke();
+        ctx.strokeStyle = d.k === 2 ? 'rgba(150,150,140,0.9)' : 'rgba(205,208,214,0.95)'; path(d, 1, sd, 1, 1.2); ctx.stroke();
+      }
+    }
+    // 5 shoulders / kerbs, then 6 the road surface, with round joints where a piece ends in the air
+    const joint = (d, i, r, kt, col) => { if (d.z[i] < 0.5) return; const [X, Y] = P(d.p[2 * i], d.p[2 * i + 1], d.z[i]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, r * S * kt, 0, 6.283); ctx.fill(); };
+    for (const { d, hw, kt, n } of info) {
+      if (d.k === 2 || !d.s) continue;
+      const col = mix([150, 148, 142], snow * 0.8); ctx.strokeStyle = col; ctx.lineWidth = (hw * 2 - 0.5) * S * kt; path(d, 1, 0); ctx.stroke();
+    }
+    for (const { d, hw, kt, n } of info) {
+      const col = surfCol(d), r = d.k === 2 ? hw : d.w;
+      joint(d, 0, r, kt, col); joint(d, n - 1, r, kt, col);
+      ctx.strokeStyle = col; ctx.lineWidth = (d.k === 2 || !d.s ? hw * 2 - 0.5 : d.w * 2) * S * kt; path(d, 1, 0); ctx.stroke();
+    }
+    // 7 markings
+    for (const { d, kt } of info) {
       if (d.k === 2) {
-        ctx.strokeStyle = mix([104, 92, 78], snow * 0.7); ctx.lineWidth = d.w * 2 * S * kt; path(d, 1, 0); ctx.stroke();
         ctx.strokeStyle = '#4a3a2e'; ctx.setLineDash([1, 2]); ctx.lineWidth = 2.6 * S * kt; path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]);
         ctx.strokeStyle = '#b4b4bc'; ctx.lineWidth = 1; for (const sd of [-0.75, 0.75]) { path(d, 1, sd); ctx.stroke(); }
-      } else {
-        if (d.s) { ctx.strokeStyle = mix([158, 156, 150], snow * 0.8); ctx.lineWidth = hw * 2 * S * kt; path(d, 1, 0); ctx.stroke(); }
-        ctx.strokeStyle = d.k === 1 ? mix([142, 124, 100], snow * 0.8) : mix([64, 65, 71], snow * 0.55);
-        ctx.lineWidth = d.w * 2 * S * kt; path(d, 1, 0); ctx.stroke();
-        if (d.k === 0 && d.w >= 4.4) { ctx.strokeStyle = 'rgba(226,222,200,0.9)'; ctx.lineWidth = Math.max(1, 0.25 * S); ctx.setLineDash([3 * S, 6 * S]); path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]); }
-        if (d.k === 0 && d.s) { ctx.strokeStyle = 'rgba(120,120,124,0.9)'; ctx.lineWidth = 1; for (const sd of [-d.w, d.w]) { path(d, 1, sd); ctx.stroke(); } }
-      }
-      // railings: posts line at the deck edge and a rail 1 m up
-      ctx.lineWidth = 1;
-      for (const sd of [-hw, hw]) {
-        ctx.strokeStyle = 'rgba(40,40,46,0.9)'; path(d, 1, sd, 0, 0.8); ctx.stroke();
-        ctx.strokeStyle = d.k === 2 ? 'rgba(150,150,140,0.9)' : 'rgba(205,208,214,0.95)'; path(d, 1, sd, 1, 0.8); ctx.stroke();
+      } else if (d.k === 0 && d.w >= 4.4) {
+        ctx.strokeStyle = 'rgba(226,222,200,0.9)'; ctx.lineWidth = Math.max(1, 0.25 * S); ctx.setLineDash([3 * S, 6 * S]); path(d, 1, 0); ctx.stroke(); ctx.setLineDash([]);
       }
     }
     ctx.restore();
@@ -1009,6 +1026,40 @@ export class Renderer {
 
   // People are drawn to scale with the cars: about 0.9 m across the shoulders and arms
   // (the 9 px sprite spans 7 px of that), so a car is roughly five people long.
+  // newer street furniture, drawn in metres (S = pixels per metre), already rotated to the prop's heading
+  _drawProp(ctx, kind, kn, S, id) {
+    const R = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x * S), Math.round(y * S), Math.max(1, Math.round(w * S)), Math.max(1, Math.round(h * S))); };
+    if (kind === PROP.FENCE) {
+      const L = FENCE_LEN;
+      if (kn) { // smashed panel: loose planks
+        for (let k = 0; k < 5; k++) { const h = hash2(id, k); ctx.save(); ctx.rotate((h - 0.5) * 1.8); R(-L / 2 + k * 0.3, -0.7 + h * 1.3, 0.8, 0.2, k % 2 ? '#7a5a36' : '#a07a48'); ctx.restore(); }
+        return;
+      }
+      R(-L / 2 + 0.2, 0.15, L, 0.4, 'rgba(0,0,0,0.32)'); // shadow
+      R(-L / 2, -0.3, L, 0.5, '#5e4226'); // gaps between pickets
+      for (let k = 0; k < 5; k++) { const x = -L / 2 + 0.04 + k * L / 5; R(x, -0.36, 0.24, 0.56, '#b48a52'); R(x, -0.36, 0.24, 0.12, '#d6ac70'); } // pickets with lit tips
+      R(-L / 2, -0.06, L, 0.1, '#7a5a36'); // cross rail
+      R(-L / 2, -0.4, 0.14, 0.64, '#4a321c'); // post
+    } else if (kind === PROP.CONTAINER) {
+      const col = ['#2e6a3a', '#2a4e88', '#6e7076', '#a8862a'][Math.floor(hash2(id, 5) * 4)];
+      if (kn) { R(-1.0, -0.8, 2.0, 1.6, '#2a2a2a'); R(-0.95, -0.75, 1.9, 1.3, col); R(-0.5, -0.2, 0.9, 0.5, '#1a1a1a'); return; }
+      R(-0.75, -0.6, 1.9, 1.8, 'rgba(0,0,0,0.32)');
+      R(-0.95, -0.85, 1.9, 1.7, col); R(-0.95, -0.85, 1.9, 0.3, 'rgba(255,255,255,0.18)');
+      R(-0.95, 0.65, 1.9, 0.2, 'rgba(0,0,0,0.25)'); R(-0.4, -0.3, 0.8, 0.12, '#151515'); R(-0.15, 0.1, 0.3, 0.3, '#e8e8e8');
+    } else if (kind === PROP.CONE) {
+      if (kn) { R(-0.35, -0.12, 0.7, 0.24, '#e85a14'); R(-0.05, -0.12, 0.12, 0.24, '#f2f2f2'); return; }
+      R(-0.2, -0.15, 0.65, 0.65, 'rgba(0,0,0,0.3)'); R(-0.35, -0.35, 0.7, 0.7, '#d84a10'); R(-0.22, -0.22, 0.44, 0.44, '#f2f2f2'); R(-0.1, -0.1, 0.2, 0.2, '#ff7a2a');
+    } else if (kind === PROP.BARRIER) {
+      if (kn) { R(-0.9, -0.15, 1.8, 0.3, '#c8c8c8'); for (let k = 0; k < 3; k++) R(-0.8 + k * 0.6, -0.15, 0.3, 0.3, '#c82020'); return; }
+      R(-0.8, 0.15, 1.9, 0.3, 'rgba(0,0,0,0.3)'); R(-0.95, -0.2, 1.9, 0.4, '#f0f0f0');
+      for (let k = 0; k < 4; k++) R(-0.9 + k * 0.47, -0.2, 0.24, 0.4, '#d02020');
+      R(-0.95, -0.3, 0.16, 0.6, '#333'); R(0.8, -0.3, 0.16, 0.6, '#333'); R(-0.95, -0.3, 0.16, 0.16, '#ffb020');
+    } else if (kind === PROP.POSTBOX) {
+      if (kn) { R(-0.45, -0.2, 0.9, 0.4, '#e0b818'); R(-0.45, -0.2, 0.15, 0.4, '#1d4a9c'); return; }
+      R(-0.3, -0.2, 0.9, 0.8, 'rgba(0,0,0,0.3)'); R(-0.45, -0.4, 0.9, 0.8, '#f0c418'); R(-0.45, -0.4, 0.9, 0.18, '#ffe060'); R(-0.28, 0.02, 0.56, 0.14, '#1d4a9c'); R(-0.1, 0.22, 0.2, 0.1, '#1d4a9c');
+    }
+  }
+
   _drawPed(e, tx, ty, S = this.cam.S) {
     const ctx = this.ctx, X = Math.round(tx(e.x)), Y = Math.round(ty(e.y));
     const frame = e.st === 2 || e.st === 4 ? 3 : e.anim ? 1 + ((e.anim >> 2) & 1) : 0;

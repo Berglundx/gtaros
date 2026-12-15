@@ -1,8 +1,8 @@
 # GTAros: top-down mayhem in Västerås
 
 A multiplayer, top-down, pixel-art car game in the spirit of the classic overhead crime games.
-It is set on a **real map of Västerås**: centrum, Gideonsberg, Östermalm, Kopparlunden, Malmaberg and
-Brandthovda/Hälla. Every street, building footprint, Svartån, the railway and the Mälaren shoreline
+It is set on a **real map of Västerås**: centrum, Gideonsberg, Östermalm, Kopparlunden and
+Malmaberg. Every street, building footprint, Svartån, the railway and the Mälaren shoreline
 come from OpenStreetMap data (via Overture Maps).
 
 ![](docs/screenshot.png)
@@ -46,7 +46,7 @@ Guests send their moves as room presence and the host answers each one with comp
 
 **WATCH AUTOPLAY** lets an AI play: it steals cars, drives routes across the city, causes trouble,
 flees the police, picks up weapons, hunts the other players, buys car guns at the workshops. **Tap or click the screen** during autoplay to jump to a random place: usually
-a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget, Gideonsberg, Ramström on Brandthovdagatan…), sometimes a random street.
+a landmark (Domkyrkan, Skrapan, Stadshuset, the castle, Djäkneberget, Gideonsberg, Kopparlunden…), sometimes a random street.
 Tap **STOP AUTOPLAY** or press a movement key to take over.
 
 **PLAY SOLO** runs the entire world simulation inside the browser, so no server is needed.
@@ -76,15 +76,15 @@ hosted anywhere.
 
 ## Features
 
-- **Real Västerås**: about 5 × 3.5 km, from centrum and the Mälaren shore north to Gideonsberg
-  and east to Brandthovda. 7,400 buildings with heights, 6,400 road segments with their real names
+- **Real Västerås**: about 3.1 × 3.2 km centred on centrum, from the Mälaren shore north to
+  Gideonsberg and Skallberget and east to Malmaberg and Viksäng. 4,000 buildings with heights, 6,400 road segments with their real names
   (the street name pops up as you drive), one-way streets, crossings, sidewalks, cobbled squares
   (Stora torget, Fiskartorget…), parks, railway, Svartån and Mälaren. Skrapan towers over
   Kopparbergsvägen.
 - **Hills and bridges**: terrain heights come from the Copernicus 30 m elevation model, shown as
   relief shading and contour lines on the ground and the minimap. Cars slow down climbing
   Djäkneberget and roll downhill, and the HUD shows your altitude (▲ metres above sea level). The
-  86 real bridges in the OpenStreetMap data are raised decks with ramps, piers, railings and lamps:
+  real bridges in the OpenStreetMap data are raised decks with ramps, piers, railings and lamps:
   the E18 runs under the Emausmotet and Rocklundamotet bridges, Strandbron and the footbridges cross
   Svartån, and Mälarbanan crosses on its own bridges. Cars, pedestrians and players drive or walk
   over them or pass underneath; things on different levels never collide, and shots fired on a
@@ -92,7 +92,9 @@ hosted anywhere.
   interchanges (Emausmotet, Skallbergsmotet, Korsängsmotet, the Kungsängsgatan ramps) have their
   heights solved as one network: slip roads climb at a steady 16 % grade from the ground roads
   they leave, flatten into level plateaus where ramps meet the ring, and you can drive every
-  route through them. Buildings whose footprint lies across a drivable road are left out of the
+  route through them. Decks are drawn layer by layer (shadows, piers, concrete sides, railings,
+  asphalt, markings), so a raised roundabout reads as one smooth ring with a single railing on each
+  edge instead of overlapping slabs. Buildings whose footprint lies across a drivable road are left out of the
   map (large ones get a passage cut through instead), so no street dead-ends in a wall.
 - **Pseudo-3D pixel art**: buildings are extruded with perspective like the classic top-down
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
@@ -167,8 +169,11 @@ in the city (a new place every game): it
   glass tower with a neon crown), Stadshuset with its tower, Skatteskrapan, Västerås slott,
   Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
   and floodlighting at night. Building parts (towers) come from Overture.
-- **Dynamic streets**: 3,300 lamp posts, bins, benches and bollards. Hit them hard enough and
-  they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
+- **Dynamic streets**: 5,600 lamp posts, 2,300 trash cans, 870 benches, 1,600 wooden picket-fence
+  panels along gardens, parks and fields, recycling stations (three big containers that spill
+  litter when you ram them), roadworks with a striped barrier and a line of cones along the kerb,
+  and yellow postboxes that burst into letters. Hit them hard enough and they fly; fence panels
+  splinter into loose planks. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
   you plough through them with barely a scratch (a lamp post at full speed costs about 1–2 % of a car's health) or a slowdown; flattened
   props respawn when nobody is around.
 - **Car damage**: cars never flip or roll over; crashes and blasts shove and spin them instead. Any
@@ -191,10 +196,10 @@ in the city (a new place every game): it
 
   | Workshop | Address | Fits | Price |
   | --- | --- | --- | --- |
-  | Ramström Bilverkstad | Brandthovdagatan 2 | twin bonnet machine guns | $600 |
+  | Malma Bilverkstad | Markörgatan 12 | twin bonnet machine guns | $600 |
   | RW Automotive | Pressverksgatan 4 | roof rocket launcher | $1200 |
   | MekoPartner Bilverkstad | Malmabergsgatan 23 | mine dropper | $800 |
-  | Preem | Lögarängsvägen 1, Stockholmsvägen 128 | oil-slick sprayer | $300 |
+  | Preem, Shell | Lögarängsvägen 1, Arosvägen 43 | oil-slick sprayer | $300 |
   | Däckia | Östermalmsgatan 1 | respray: new colour, wanted level cleared | $200 |
   | Mecena Bilservice, Markörens Bilverkstad | Pilgatan 8, Emausgatan 35 | full repair | $150 |
 
@@ -226,7 +231,7 @@ shared/                   code that runs on both server and client
   physics.js              arcade car physics, collisions
   sim.js                  World: traffic AI, peds, police, bots, deathmatch, props, weather, snapshots
   weapons.js              weapon table, pickups, projectiles
-  props.js                street furniture (lamps, bins, benches, bollards)
+  props.js                street furniture (lamps, bins, benches, bollards, fences, containers, cones…)
   shops.js                drive-in workshops and car weapons
 client/                   browser game
   render.js               chunked pixel ground, 3D buildings, lightmap, bloom, particles, weather
@@ -242,8 +247,8 @@ collide with, so the map and the physics always match.
 
 ### Rebuilding or extending the map
 
-The bounding box is set in `tools/geo.py` (`BBOX = (16.526, 59.600, 16.614, 59.632)`, about
-5 × 3.5 km). Widen it to add more of Västerås, then:
+The bounding box is set in `tools/geo.py` (`BBOX = (16.526, 59.600, 16.5811, 59.6293)`, about
+3.1 × 3.2 km). Widen it to add more of Västerås, then:
 
 ```bash
 pip install pyarrow shapely pillow numpy rasterio

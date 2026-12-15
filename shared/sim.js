@@ -799,7 +799,7 @@ export class World {
         if (Math.abs(pr[1] - c.x) > 5 || Math.abs(pr[2] - c.y) > 5 || !circleVsCar(pr[1], pr[2], info.r, c)) continue;
         this._knock(i, c.vx * 1.3 + (this.R() - 0.5) * 4, c.vy * 1.3 + (this.R() - 0.5) * 4);
         c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * csp / 15;
-        if (c.ai) c.ai.panic = 3;
+        if (c.ai && info.dmg > 1) c.ai.panic = 3;
       }
       // oil slicks make AI cars spin out
       for (const o of this.oils) if (Math.abs(o.x - c.x) < 2.6 && Math.abs(o.y - c.y) < 2.6 && csp > 4) { c.av += (this.R() - 0.5) * 30 * dt; c.vx *= 1 - 0.3 * dt; if (c.ai) c.ai.panic = 2; }
