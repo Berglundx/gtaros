@@ -9,7 +9,7 @@ import { Autopilot } from './autopilot.js';
 import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, PICKUP_COLORS, PICKUP_NAMES, startAmmo, makeProjectile, stepProjectile } from '../shared/weapons.js';
 import { drawGlyph } from './sprites.js';
 import { TEAM_NAMES } from '../shared/sim.js';
-import { PROP, PROP_INFO, fenceBlock } from '../shared/props.js';
+import { PROP, PROP_INFO } from '../shared/props.js';
 import { CAR_WEAPONS, SHOP_COLORS, SHOP_LABEL } from '../shared/shops.js';
 
 const $ = id => document.getElementById(id);
@@ -18,6 +18,7 @@ const TEAM_HUE = ['#ff5a5a', '#41b8ff'];
 class Game {
   constructor(map, name) {
     this.map = map; this.name = name;
+    map._knocked = null; // points at this client's knocked props once created (fences that are down stop blocking)
     this.renderer = new Renderer($('screen'), map);
     this.audio = new Audio();
     this.keys = new Set(); this.pressed = new Set();
@@ -26,7 +27,7 @@ class Game {
       ammo: startAmmo(), w: W.pistol, armor: 0 };
     this.pickups = []; this.projs = []; this.fireZones = []; this.pendingPick = new Map();
     this.fragLimit = 10; this.flameHitT = 0; this.flameSendT = 0; this.winT = 0;
-    this.knocked = new Map(); this.mines = []; this.oils = []; this.shopNear = null; this.shopT = 0; this.shopDone = -1; this.bumped = new Map(); this.combo = { n: 0, t: -9 }; this.cwT = 0;
+    this.knocked = new Map(); map._knocked = this.knocked; this.mines = []; this.oils = []; this.shopNear = null; this.shopT = 0; this.shopDone = -1; this.bumped = new Map(); this.combo = { n: 0, t: -9 }; this.cwT = 0;
     this.snaps = []; this.offset = null;
     this.roster = new Map();
     this.cam = { x: this.me.x, y: this.me.y, z: 1 };
@@ -377,7 +378,7 @@ class Game {
     for (const [id, pb] of b.pl) {
       if (id === me.id) continue;
       const pa = a.pl.get(id) || pb, r = this.roster.get(id) || { name: '?', color: '#fff' };
-      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10], lv: pb[12] | 0, team: pb[13] ?? -1, mate: this.isMate(id) });
+      players.push({ id, x: lerp(pa[1], pb[1], f), y: lerp(pa[2], pb[2], f), a: pa[3] + angDiff(pa[3], pb[3]) * f, hp: pb[4], car: pb[5], anim: pb[7], dead: !!pb[8], name: r.name, color: r.color, bot: r.bot, w: pb[11] | 0, kills: pb[10], lv: pb[12] | 0, team: pb[13] ?? -1, jz: lerp(pa[14] || 0, pb[14] || 0, f) / 10, mate: this.isMate(id) });
     }
     this.view = { cars, peds, players };
   }
@@ -449,7 +450,7 @@ class Game {
     if (this.sendT <= 0) {
       this.sendT = 0.05;
       const c = me.car;
-      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, dead: me.dead, w: me.w, lv: me.lv | 0, z: +(me.z || 0).toFixed(2),
+      this.link.send({ type: 'st', x: me.x, y: me.y, a: me.a, hp: me.hp, an: me.anim | 0, j: +(me.jz || 0).toFixed(2), dead: me.dead, w: me.w, lv: me.lv | 0, z: +(me.z || 0).toFixed(2),
         car: c ? { x: c.x, y: c.y, a: c.a, vx: c.vx, vy: c.vy, av: c.av, hp: c.hp, sir: c.siren, br: c.brake, sunk: c.sunk, rl: c.roll || 0, up: !!c.up, ca: c.ca || 0, ta: c.ta != null ? +c.ta.toFixed(2) : undefined, lv: c.lv | 0, z: +(c.z || 0).toFixed(2) } : null });
     }
 
@@ -502,7 +503,12 @@ class Game {
     let my = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
     const ap = this.auto ? this.pilot.walk(dt, cars, peds, players) : null;
     if (ap) { mx = ap.mx; my = ap.my; }
-    const fx0 = me.x, fy0 = me.y; // for fence collision below
+    // jump (Space): a running leap high enough to clear a car or a fence
+    if (this.hit('Space') && !me.jz && !map.waterAt(me) && !me.dead) { me.jvz = 6.4; me.jz = 0.01; this.audio.door(0.35); }
+    if (me.jz > 0) {
+      me.jvz -= 20 * dt; me.jz += me.jvz * dt;
+      if (me.jz <= 0) { me.jz = 0; me.jvz = 0; R.debris(me.x, me.y, 4, ['#8a8270', '#6e6858']); this.audio.door(0.25); }
+    }
     if (me.kvx || me.kvy) { // thrown by a car
       moveWalker(me, me.kvx * dt, me.kvy * dt, map); const fk = Math.max(0, 1 - dt * 5); me.kvx *= fk; me.kvy *= fk;
       if (Math.hypot(me.kvx, me.kvy) < 0.3) me.kvx = me.kvy = 0;
@@ -527,6 +533,7 @@ class Game {
     // cars push / hit me
     for (const c of cars) {
       if (Math.abs(c.x - me.x) > 8 || Math.abs(c.y - me.y) > 8 || c.sunk) continue;
+      if (me.jz > 0.35) continue; // sailing over it
       const h = circleVsCar(me.x, me.y, 0.35, c, me.lv);
       if (!h) continue;
       const sp = Math.hypot(c.vx, c.vy);
@@ -537,8 +544,6 @@ class Game {
         this._damage((sp - 3) * 6, by);
       } else moveWalker(me, h[0] * h[2], h[1] * h[2], map);
     }
-    // wooden fences block you on foot (a car smashes straight through them)
-    if (fenceBlock(map, me, fx0, fy0, this.knocked) && map.solid(me.x, me.y)) { me.x = fx0; me.y = fy0; }
 
     // shooting
     this.fireT -= dt;
@@ -1111,7 +1116,7 @@ class Game {
       cars.push({ ...c, lit: true, burning: !!c.burnT, smoking: c.hp < CAR_TYPES[c.t].hp * 0.3, wreck: false, drv: 2 });
     }
     const players = v.players.slice();
-    players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, dead: me.dead, name: this.name, color: me.color, isMe: true, lv: me.lv | 0, z: me.z || 0 });
+    players.push({ id: me.id, x: me.x, y: me.y, a: me.a, car: me.car ? me.car.id : -1, anim: me.anim | 0, jz: me.jz || 0, dead: me.dead, name: this.name, color: me.color, isMe: true, lv: me.lv | 0, z: me.z || 0 });
     this.renderer.render({ cam: this.cam, clock: this.clock, weather: this.weather, wi: this.wi, snow: this.snow, cars, peds: v.peds, players, me: me, time: this.time, dt, pickups: this.pickups, projs: this.projs, knocked: this.knocked, mines: this.mines, oils: this.oils, shops: this.map.shops });
     this._arrows(v.players);
     this.hudT -= dt;

@@ -1,5 +1,6 @@
 // Arcade top-down car physics + collisions (shared by server AI and client player).
 import { CAR_TYPES, MAT, clamp } from './constants.js';
+import { fenceBlock } from './props.js';
 
 const EMPTY = { th: 0, st: 0, hb: 0 };
 
@@ -221,9 +222,16 @@ export function moveWalker(e, dx, dy, map, r = 0.35) {
   const tryMove = (nx, ny) => !map.solid(nx + r, ny) && !map.solid(nx - r, ny) && !map.solid(nx, ny + r) && !map.solid(nx, ny - r);
   map.enter(e);
   let ok = false;
+  const ox = e.x, oy = e.y;
   if (tryMove(e.x + dx, e.y + dy)) { e.x += dx; e.y += dy; ok = true; }
   else if (tryMove(e.x + dx, e.y)) e.x += dx;
   else if (tryMove(e.x, e.y + dy)) e.y += dy;
+  // upright wooden fences block everyone on foot, unless they are in the air jumping over them
+  e.hitFence = false;
+  if (map.props && !(e.jz > 0.45) && fenceBlock(map, e, ox, oy, map._knocked, r)) {
+    if (!tryMove(e.x, e.y)) { e.x = ox; e.y = oy; }
+    ok = false; e.hitFence = true;
+  }
   map.updLevel(e); map.leave();
   return ok;
 }

@@ -582,7 +582,7 @@ export class Renderer {
       for (const e of v.peds) if (e.st === 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py, pS);
       for (const c of v.cars) if (on(c) && inView(c.x, c.y, 14) && at(c)) this._drawCar(c, px, py, pS);
       for (const e of v.peds) if (e.st !== 2 && on(e) && inView(e.x, e.y) && at(e)) this._drawPed(e, px, py, pS);
-      for (const p of v.players) if (!p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color }, px, py, pS);
+      for (const p of v.players) if (!p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, anim: p.anim, st: 0, shirt: p.color, jz: p.jz }, px, py, pS);
       for (const p of v.players) if (p.dead && p.car < 0 && on(p) && inView(p.x, p.y) && at(p)) this._drawPed({ x: p.x, y: p.y, a: p.a, skin: 3, st: 2, shirt: p.color }, px, py, pS);
     };
     drawEnts(0);
@@ -1065,8 +1065,14 @@ export class Renderer {
     const frame = e.st === 2 || e.st === 4 ? 3 : e.anim ? 1 + ((e.anim >> 2) & 1) : 0;
     const sp = pedSprite(e.skin, frame, e.shirt);
     const k = clamp(S * 0.9 / 7, 0.35, 1.2);
-    ctx.save(); ctx.translate(X, Y); ctx.rotate(e.a); ctx.scale(k, k);
-    if (e.st !== 2) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3, -2, 7, 6); }
+    const jz = e.jz > 0 ? e.jz : 0;
+    if (jz) { // mid-jump: shadow stays on the ground, the body rises toward the camera
+      ctx.fillStyle = `rgba(0,0,0,${0.3 - jz * 0.1})`; const r = Math.max(1, 3 * k * (1 - jz * 0.2));
+      ctx.beginPath(); ctx.ellipse(X + 1, Y + 1, r, r * 0.8, 0, 0, 6.283); ctx.fill();
+    }
+    const kk = k * (1 + jz * 0.5);
+    ctx.save(); ctx.translate(X, Math.round(Y - jz * S * 0.8)); ctx.rotate(e.a); ctx.scale(kk, kk);
+    if (e.st !== 2 && !jz) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3, -2, 7, 6); }
     ctx.drawImage(sp, -4.5, -4.5); ctx.restore();
   }
 

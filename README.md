@@ -58,7 +58,7 @@ hosted anywhere.
 | Key | Action |
 | --- | --- |
 | WASD / arrows | run (always flat out, no sprint key) / drive |
-| Space | handbrake (drift!) |
+| Space | in a car: handbrake (drift!) · on foot: jump (clears cars and fences) |
 | E / Enter | steal the nearest car / get out |
 | F / Ctrl / left click | shoot (mouse aims) / fire the car's weapon / drive-by out of the side windows |
 | mouse, Z / X (in the tank) | aim the turret |
@@ -169,10 +169,15 @@ in the city (a new place every game): it
   glass tower with a neon crown), Stadshuset with its tower, Skatteskrapan, Västerås slott,
   Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
   and floodlighting at night. Building parts (towers) come from Overture.
+- **Jumping**: Space on foot is a running leap, about a metre high and 7–8 m long at full
+  sprint: enough to clear a fence or hop sideways over a parked car (cars can't hit you while you
+  are in the air). Your shadow stays on the ground while you rise toward the camera, and other
+  players see your jumps.
 - **Dynamic streets**: 5,600 lamp posts, 2,300 trash cans, 870 benches, 6,000 wooden picket-fence
   panels in long runs (often 30–80 m) that follow streets and paths round gentle bends past
   gardens, parks and fields, with gaps at driveways and crossing paths. On foot a fence stops you
-  (you slide along it to the end or a gap); in a car you smash straight through, recycling stations (three big containers that spill
+  (you slide along it to the end or a gap) unless you jump it; pedestrians and bots are blocked
+  too (bots hop over); in a car you smash straight through, recycling stations (three big containers that spill
   litter when you ram them), roadworks with a striped barrier and a line of cones along the kerb,
   and yellow postboxes that burst into letters. Hit them hard enough and they fly; fence panels
   splinter into loose planks, and a smashed panel no longer blocks anyone. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed

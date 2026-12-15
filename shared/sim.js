@@ -40,6 +40,7 @@ export class World {
     // weapons & deathmatch
     this.pickups = new Map(); this.projs = []; this.fires = [];
     this.knocked = new Map(); this.mines = []; this.oils = [];
+    if (!this.map._knocked) this.map._knocked = this.knocked; // fences that are down no longer block walkers
     this.cops = cops !== false;        // false: no police at all, crimes go unpunished
     this.teams = !!teams;              // true: red vs blue, no friendly fire, team frags win
     this.teamScore = [0, 0];
@@ -168,7 +169,7 @@ export class World {
     switch (msg.type) {
       case 'st': {
         p.x = +msg.x || 0; p.y = +msg.y || 0; p.a = +msg.a || 0; p.hp = clamp(+msg.hp, 0, 100); p.anim = msg.an | 0;
-        p.dead = !!msg.dead; p.w = msg.w | 0; p.lv = msg.lv ? 1 : 0; p.z = +msg.z || 0;
+        p.dead = !!msg.dead; p.w = msg.w | 0; p.lv = msg.lv ? 1 : 0; p.z = +msg.z || 0; p.jz = clamp(+msg.j || 0, 0, 3);
         if (msg.car && p.car >= 0) {
           const c = this.cars.get(p.car);
           if (c && c.drv === pid) {
@@ -1274,6 +1275,7 @@ export class World {
 
   _bot(b, dt, all) {
     const ai = b.ai, m = this.map;
+    if (b.jz > 0) { b.jvz -= 20 * dt; b.jz += b.jvz * dt; if (b.jz <= 0) b.jz = b.jvz = 0; }
     if (b.dead) {
       b.deadT -= dt;
       if (b.deadT <= 0 && !this.roundEnd) {
@@ -1404,6 +1406,7 @@ export class World {
       const step = sp * dt / ml;
       const ox = b.x, oy = b.y;
       moveWalker(b, mx * step, my * step, m, 0.3);
+      if (b.hitFence && !b.jz) { b.jvz = 6.4; b.jz = 0.01; } // bots hop fences in their way
       if (m.waterAt(b)) { b.x = ox; b.y = oy; ai.wander = null; }
       b.anim = (b.anim + 1) % 1000;
       if (mode !== 'fight') b.a = Math.atan2(my, mx);
@@ -1458,7 +1461,7 @@ export class World {
     const R = NET.VIEW_RADIUS, R2 = R * R;
     const inR = (x, y) => (x - p.x) ** 2 + (y - p.y) ** 2 < R2;
     const P = [], C = [], E = [], K = [];
-    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0, o.lv | 0, o.team ?? -1]);
+    for (const o of this.players.values()) P.push([o.id, r2(o.x), r2(o.y), r2(o.a), Math.round(o.hp), o.car, Math.round(o.wanted * 10) / 10, o.anim, o.dead ? 1 : 0, o.money, o.kills, o.w | 0, o.lv | 0, o.team ?? -1, Math.round((o.jz || 0) * 10)]);
     for (const pk of this.pickups.values()) if (pk.t <= 0 && inR(pk.x, pk.y)) K.push([pk.id, pk.k, pk.x, pk.y]);
     const X = [], Mi = [], O = [];
     for (const [id, k] of this.knocked) if (inR(k.x, k.y)) X.push([id, r2(k.x), r2(k.y), r2(k.a)]);
