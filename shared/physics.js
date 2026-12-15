@@ -26,7 +26,7 @@ export function stepCar(car, inp, map, dt) {
     // stretch to full speed takes a long, straight run
     else vf += T.accel * inp.th * dt * Math.pow(Math.max(0, 1 - vf / top), 1.8);
   } else if (inp.th < 0) {
-    if (vf > 0.5) vf += T.brake * dt * inp.th * (1 - (car.drift || 0) * 0.55); // a sliding car sheds speed a bit slower
+    if (vf > 0.5) vf += T.brake * dt * inp.th * (1 - (car.drift || 0) * 0.35); // locked-up rear: a sliding car sheds speed a bit slower
     else vf += T.accel * 0.6 * inp.th * dt * Math.max(0, 1 + vf / (top * 0.3));
   }
   // hills: gravity along the terrain slope (decks are level enough to ignore)
@@ -37,36 +37,60 @@ export function stepCar(car, inp, map, dt) {
   vf = Math.abs(vf) < roll ? 0 : vf - Math.sign(vf) * roll;
   if (inp.hb) { const b = 9 * dt; vf = Math.abs(vf) < b ? 0 : vf - Math.sign(vf) * b; }
 
-  // lateral grip (handbrake & snow => drift)
-  // Brake-drift: slamming the brakes while steering at speed kicks the tail out. Keep steering
-  // (and feed throttle) to hold the slide; straighten up or slow down and the tyres bite again.
-  const sp = Math.hypot(vf, vr), braking = (inp.th < 0 && vf > 5) || (inp.th > 0 && vf < -5);
-  const can = !T.armor && !car.ai && Math.abs(inp.st) > 0.25;
+  // ---- grip, steering and the brake-drift
+  // Real drifting: braking while turning throws the weight onto the nose, the unloaded rear tyres
+  // lose grip, and the tail swings out. While the tail is out the car runs a two-axle tyre model
+  // (front and rear slip angles, saturating grip) so it oversteers for real: the rear slides, the
+  // front still steers, counter-steer and throttle hold the angle, and the car catches again when
+  // you straighten up. Normal driving and the AI keep the grippy arcade model.
+  const braking = (inp.th < 0 && vf > 5) || (inp.th > 0 && vf < -5);
+  const can = !T.armor && !car.ai && !inWater;
+  const slipA = vf > 1 ? Math.atan2(Math.abs(vr), vf) : 0;
   let dr = car.drift || 0;
-  if (can && braking && sp > 6) dr = Math.min(1, dr + dt * 5);                 // kick it out
-  else if (can && dr > 0 && sp > 7) dr = Math.max(0, dr - dt * (inp.th > 0 ? 0.25 : 0.5)); // hold the slide (throttle keeps it going)
-  else dr = Math.max(0, dr - dt * (sp < 5 ? 4 : 2.2));                         // tyres bite again
+  if (can && (braking || inp.hb) && Math.abs(inp.st) > 0.25 && vf > 7) dr = Math.min(1, dr + dt * 6);      // rear lets go
+  else if (can && dr > 0 && vf > 4 && (slipA > 0.1 || (inp.th > 0 && Math.abs(inp.st) > 0.25)))
+    dr = Math.max(0, dr - dt * (inp.th > 0 && Math.abs(inp.st) > 0.25 ? 0.12 : inp.th > 0 ? 0.35 : 0.7));                                                     // holding the slide
+  else dr = Math.max(0, dr - dt * 3);                                                                          // tyres bite again
   car.drift = dr;
-  // tyres catch before the car spins right round (slip past ~65 deg)
-  const spin = Math.abs(vr) > Math.abs(vf) * 1.4 ? 2.5 : 1;
-  let grip = T.grip * (inp.hb ? 0.15 : 1) * (1 - dr * 0.9) * spin * (1 - snow * 0.55) * (offroad ? 0.85 : 1);
-  const vr0 = vr; vr *= Math.exp(-grip * dt);
-  // while drifting, the grip the tyres find turns sideways speed back into forward speed
-  if (dr > 0 && vf > 0) vf += (Math.abs(vr0) - Math.abs(vr)) * 0.6 * dr;
 
-  // velocity in the world before the nose turns (a drifting car keeps part of it: it slides)
-  const ovx = c * vf - s * vr, ovy = s * vf + c * vr;
-  // steering
-  const dir = clamp(vf / 4, -1, 1);
-  const steerLim = 1 / (1 + Math.abs(vf) * 0.022);
-  const target = inp.st * T.turn * dir * steerLim * (inp.hb ? 1.5 : 1) * (1 + car.drift * 0.15);
-  car.av += (target - car.av) * Math.min(1, 12 * dt);
-  car.a += car.av * dt;
+  if (dr > 0 && vf > 2) {
+    const L = T.len * 0.6, a = L * 0.5, b = L * 0.5, I = a * b * 1.15;
+    const env = (1 - snow * 0.55) * (offroad ? 0.8 : 1) * (T.grip / 7.5);
+    const FfMax = 14 * env;                                          // front axle grip (m/s^2 of the car)
+    let rear = 1 - dr * (inp.hb ? 0.85 : inp.th < 0 ? 0.84 : inp.th > 0 ? 0.66 : 0.68);
+    rear += (0.85 - rear) * clamp((slipA - 0.8) / 0.35, 0, 1);       // past ~45-65 deg the tyres catch before a full spin
+    const FrMax = 14 * env * rear;
+    const C = 75;                                                    // cornering stiffness per axle (per rad)
+    const n = 4, h = dt / n; let r = car.av;
+    for (let k = 0; k < n; k++) {
+      const vx = Math.max(vf, 1);
+      // Counter-steer assist: once the tail is out the front wheels follow the direction of travel
+      // and the stick only sets how hard they pull into the turn (full lock = deeper angle, centred =
+      // the car straightens, opposite lock = catch it). Before that the wheels steer from the body.
+      const fva = Math.atan2(vr + a * r, vx), beta = Math.atan2(Math.abs(vr), vx);
+      const w = clamp(beta / 0.22, 0, 1);
+      const delta = clamp((1 - w) * inp.st * 0.5 + w * (fva + inp.st * 0.14), -0.7, 0.7);
+      const af = fva - delta, ar = Math.atan2(vr - b * r, vx);
+      const Ff = -FfMax * Math.tanh(C * af / FfMax), Fr = -FrMax * Math.tanh(C * ar / FrMax);
+      const cd = Math.cos(delta), sd = Math.sin(delta);
+      const dvr = Ff * cd + Fr - vf * r, drr = (a * Ff * cd - b * Fr) / I, dvf = -Ff * sd + vr * r;
+      vr += dvr * h; r += drr * h; vf += dvf * h;
+      r *= 1 - 1.4 * h;                                              // yaw damping (no pendulum wobble)
+    }
+    car.av = r; car.a += r * dt;
+  } else {
+    const spin = Math.abs(vr) > Math.abs(vf) * 1.4 ? 2.5 : 1;          // tyres catch a sideways skid
+    let grip = T.grip * (inp.hb ? 0.15 : 1) * spin * (1 - snow * 0.55) * (offroad ? 0.85 : 1);
+    vr *= Math.exp(-grip * dt);
+    const dir = clamp(vf / 4, -1, 1);
+    const steerLim = 1 / (1 + Math.abs(vf) * 0.022);
+    const target = inp.st * T.turn * dir * steerLim * (inp.hb ? 1.5 : 1);
+    car.av += (target - car.av) * Math.min(1, 12 * dt);
+    car.a += car.av * dt;
+  }
   if (car.a > Math.PI) car.a -= 2 * Math.PI; else if (car.a < -Math.PI) car.a += 2 * Math.PI;
-
   c = Math.cos(car.a); s = Math.sin(car.a);
   car.vx = c * vf - s * vr; car.vy = s * vf + c * vr;
-  if (car.drift > 0) { const k = car.drift * 0.8; car.vx += (ovx - car.vx) * k; car.vy += (ovy - car.vy) * k; }
 
   if (inWater) {
     // water stops a car dead within a car length or two

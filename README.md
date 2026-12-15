@@ -141,10 +141,12 @@ in the city (a new place every game): it
 - **Sound**: original chiptune music plays in the background (three tunes plus a faster chase
   theme that kicks in at two wanted stars); **N** turns it on or off. Engines are kept quiet in
   the mix.
-- **Gameplay**: carjack anything (drivers get thrown out), drift physics (slam the brakes while steering
-  and the tail kicks out with tyre smoke; keep steering and feed the throttle to hold a long
-  sideways slide, counter-steer or straighten up to catch it; brake and steer all the way for a
-  180° J-turn; Space is the handbrake), crash damage, burning wrecks and
+- **Gameplay**: carjack anything (drivers get thrown out), drift physics modelled on the real thing (front and rear axles each
+  have their own tyre grip: brake while turning and the weight moves onto the nose, the rear
+  tyres let go and the tail swings out; hold throttle and steering to keep it sideways, ease off
+  the steering to straighten up, or steer the other way to catch it, with counter-steer
+  assist so it works on a keyboard; hold brake and steering all the way for a 180° J-turn;
+  Space is the handbrake), crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic (people caught in gunfire sprint for it, and anyone you wound runs flat out), and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
   parked cars.
