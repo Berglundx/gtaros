@@ -254,7 +254,7 @@ class Game {
     if (w.kind === 'melee') return;
     this._panicScreams(e.x, e.y);
     if (w.kind === 'electro') { R.bolt(e.x, e.y, e.tx ?? e.x + Math.cos(shots[0][0]) * shots[0][1], e.ty ?? e.y + Math.sin(shots[0][0]) * shots[0][1]); A.zap(vol); return; }
-    if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0]); A.flame(vol); return; }
+    if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0], w.range); A.flame(vol); return; }
     R.muzzle(e.x, e.y, shots[0][0]);
     for (const [a, d] of shots) {
       R.tracer(e.x, e.y, a, d);
@@ -604,7 +604,7 @@ class Game {
       return;
     }
     if (w.kind === 'flame') {
-      R.flame(sx, sy, me.a, w.range);
+      R.flame(sx, sy, me.a, w.range, ...(this._ownVel || [0, 0]));
       this.flameSendT -= w.rate;
       if (this.flameSendT <= 0) {
         this.flameSendT = 0.15;
@@ -852,7 +852,7 @@ class Game {
   // window. You can't shoot through the bonnet or the boot, so the aim is kept to the side windows.
   _driveBy(c, T, cars, peds, players) {
     const me = this.me, w = WEAPONS[me.w];
-    if (this.fireT > 0 || me.ammo[me.w] <= 0 || w.kind === 'melee' || w.kind === 'flame') return;
+    if (this.fireT > 0 || me.ammo[me.w] <= 0 || w.kind === 'melee') return;
     const MIN = 0.4, MAX = Math.PI - 0.4, ok = rel => Math.abs(rel) > MIN && Math.abs(rel) < MAX;
     let a = null;
     if (!this.auto && this.time - this.mouse.t < 2.5) { const [wx, wy] = this.renderer.screenToWorld(this.mouse.x, this.mouse.y); a = Math.atan2(wy - c.y, wx - c.x); }
@@ -873,10 +873,10 @@ class Game {
     const sd = Math.sign(rel), na = c.a + sd * Math.PI / 2, fwd = Math.cos(rel) * T.len * 0.25;
     const ox = c.x + Math.cos(na) * (T.wid / 2 + 0.25) + Math.cos(c.a) * fwd, oy = c.y + Math.sin(na) * (T.wid / 2 + 0.25) + Math.sin(c.a) * fwd;
     const sv = [me.x, me.y, me.a];
-    me.x = ox - Math.cos(a) * 0.5; me.y = oy - Math.sin(a) * 0.5; me.a = a; this._ownCar = c.id;
+    me.x = ox - Math.cos(a) * 0.5; me.y = oy - Math.sin(a) * 0.5; me.a = a; this._ownCar = c.id; this._ownVel = [c.vx || 0, c.vy || 0];
     this._fire(w, cars, peds, players);
-    [me.x, me.y, me.a] = sv; this._ownCar = null;
-    this.fireT = w.rate * 1.15;
+    [me.x, me.y, me.a] = sv; this._ownCar = null; this._ownVel = null;
+    this.fireT = w.kind === 'flame' ? w.rate : w.rate * 1.15;
     me.ammo[me.w]--;
   }
 

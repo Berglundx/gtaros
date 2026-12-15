@@ -308,10 +308,12 @@ export class Renderer {
   blood(x, y, n = 10) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 4; this.spawn({ k: 'blood', x, y, z: 0.6, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: Math.random() * 3, life: 0.6, max: 0.6 }); } this.addDecal({ k: 'blood', x, y, s: Math.random() * 1e4 | 0, r: 1.2 }); }
   splash(x, y) { for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 3; this.spawn({ k: 'splash', x, y, z: 0.2, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 2 + Math.random() * 3, life: 0.8, max: 0.8 }); } }
   muzzle(x, y, a) { this.spawn({ k: 'muzzle', x: x + Math.cos(a) * 0.7, y: y + Math.sin(a) * 0.7, z: 1, vx: 0, vy: 0, vz: 0, life: 0.06, max: 0.06 }); }
-  flame(x, y, a, range = 9) {
-    for (let i = 0; i < 3; i++) {
-      const aa = a + (Math.random() - 0.5) * 0.45, sp = range * (1.4 + Math.random() * 0.8);
-      this.spawn({ k: 'fire', x: x + Math.cos(a) * 0.8, y: y + Math.sin(a) * 0.8, z: 0.8, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, vz: 0.5, life: 0.35 + Math.random() * 0.2, max: 0.55, drag: 1 });
+  // A jet of fire: fast tongues that slow down and spread out towards the end of the range.
+  // bvx / bvy: the shooter's own velocity (flaming out of a moving car).
+  flame(x, y, a, range = 15, bvx = 0, bvy = 0) {
+    for (let i = 0; i < 5; i++) {
+      const aa = a + (Math.random() - 0.5) * 0.32, sp = range * (1.25 + Math.random() * 0.7), life = 0.5 + Math.random() * 0.25;
+      this.spawn({ k: 'fire', x: x + Math.cos(a) * 0.8, y: y + Math.sin(a) * 0.8, z: 0.8, vx: Math.cos(aa) * sp + bvx, vy: Math.sin(aa) * sp + bvy, vz: 0.5, life, max: life, drag: 1 });
     }
   }
   debris(x, y, n, cols) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 2 + Math.random() * 6; this.spawn({ k: 'debris', x, y, z: 0.8, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 2 + Math.random() * 4, life: 1 + Math.random(), max: 2, col: cols[i % cols.length] }); } }

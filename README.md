@@ -129,9 +129,10 @@ in the city (a new place every game): it
 - **Drive-bys**: in a car without a weapon of its own, shooting leans out of the window with the
   gun in your hands. The mouse aims (out of either side window, never through the windscreen);
   with the keyboard it locks onto the nearest rival, police car or pedestrian off to the side.
-  Rockets and grenades work too, so mind the blast. Engines are kept
-  quiet in the mix. Original chiptune music plays in the background (three tunes plus a faster
-  chase theme that kicks in at two wanted stars); **N** turns it on or off. People scream when gunfire goes off near them and when they are hit.
+  Rockets, grenades and the flamethrower (a 15 m jet of fire) work too; mind the blast.
+- **Sound**: original chiptune music plays in the background (three tunes plus a faster chase
+  theme that kicks in at two wanted stars); **N** turns it on or off. Engines are kept quiet in
+  the mix, and people scream when gunfire goes off near them and when they are hit.
 - **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes

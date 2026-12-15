@@ -26,7 +26,7 @@ export class Autopilot {
   // Pick a weapon for the range (same taste as the bots).
   _weaponFor(d) {
     const a = this.g.me.ammo;
-    const pref = d < 7 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol] : d < 14 ? [W.electro, W.shotgun, W.mg, W.molotov, W.rocket, W.pistol]
+    const pref = d < 11 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol] : d < 14 ? [W.electro, W.shotgun, W.mg, W.molotov, W.rocket, W.pistol]
       : [W.rocket, W.mg, W.grenade, W.pistol];
     for (const i of pref) if (a[i] > 0) return i;
     return W.fists;

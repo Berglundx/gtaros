@@ -8,7 +8,7 @@ export const WEAPONS = [
   { key: 'mg',      name: 'MACHINE GUN',     kind: 'bullet',  rate: 0.09, dmg: 17, range: 42, spread: 0.09, pellets: 1, pickup: 120, color: '#ff9a2a' },
   { key: 'shotgun', name: 'SHOTGUN',         kind: 'bullet',  rate: 0.85, dmg: 20, range: 20, spread: 0.32, pellets: 7, pickup: 16,  color: '#ff5a3a' },
   { key: 'electro', name: 'ELECTRO-GUN',     kind: 'electro', rate: 0.14, dmg: 26, range: 15, cone: 0.45,             pickup: 60,  color: '#6ad8ff' },
-  { key: 'flame',   name: 'FLAMETHROWER',    kind: 'flame',   rate: 0.05, dmg: 5,  range: 9,  cone: 0.3,              pickup: 300, color: '#ff7b1a' },
+  { key: 'flame',   name: 'FLAMETHROWER',    kind: 'flame',   rate: 0.05, dmg: 5,  range: 15, cone: 0.24,              pickup: 300, color: '#ff7b1a' },
   { key: 'rocket',  name: 'ROCKET LAUNCHER', kind: 'proj', proj: 'rocket',  rate: 1.0, dmg: 130, radius: 6.5, speed: 40, pickup: 6, color: '#ff3b6b' },
   { key: 'grenade', name: 'GRENADES',        kind: 'proj', proj: 'grenade', rate: 0.8, dmg: 120, radius: 6,   speed: 17, fuse: 1.7, pickup: 8, color: '#8aff5a' },
   { key: 'molotov', name: 'MOLOTOVS',        kind: 'proj', proj: 'molotov', rate: 0.8, dmg: 80,  radius: 4.5, speed: 15, pickup: 8, color: '#ffb347' },

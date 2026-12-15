@@ -1252,7 +1252,7 @@ export class World {
   // ------------------------------------------------------------------ bots
   _botWeapon(b, d) {
     const has = i => b.ammo[i] > 0;
-    const pref = d < 7 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol]
+    const pref = d < 11 ? [W.flame, W.shotgun, W.electro, W.mg, W.pistol]
       : d < 14 ? [W.electro, W.shotgun, W.mg, W.rocket, W.molotov, W.pistol]
       : d < 30 ? [W.rocket, W.mg, W.grenade, W.molotov, W.pistol]
       : [W.rocket, W.mg, W.pistol];
