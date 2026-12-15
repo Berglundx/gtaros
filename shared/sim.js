@@ -339,8 +339,14 @@ export class World {
       const arm = CAR_TYPES[c.t].armor || 1;
       if (h.how === 'crush') { // run over by the tank
         const tk = this.cars.get(p.car); if (!tk || tk.t !== CAR.tank || Math.hypot(tk.x - c.x, tk.y - c.y) > 9) return;
-        dmg = 160;
-        if (typeof c.drv !== 'number') { c.vx += (+h.vx || 0) * 0.5; c.vy += (+h.vy || 0) * 0.5; this._flipCar(c, 0.5); }
+        if (typeof c.drv !== 'number') { // flattened under the tracks: a wreck on the spot, no fireball
+          c.wreck = true; c.wreckT = 60; c.hp = 0; c.burn = 0; c.siren = false; c.parked = false; c.vx = c.vy = 0;
+          if (c.drv === 'ai') { c.drv = null; c.ai = null; }
+          this.event({ k: 'crush', x: r2(c.x), y: r2(c.y), id: c.id });
+          if (c.t === CAR.police) this._crime(p, 1); else this._crime(p, 0.3);
+          return;
+        }
+        dmg = 400;
       }
       const cd = dmg * (h.how === 'crush' ? 1 : CAR_DMG[kind] ?? 0.12) * arm;
       if (typeof c.drv === 'number' && c.drv !== p.id) { this.send(c.drv, { type: 'dmg', car: true, amount: cd, by: p.id }); return; }
@@ -795,6 +801,7 @@ export class World {
         if (b === a || b.sunk) continue;
         if (isActive(b) && b.id < a.id) continue;
         if (Math.abs(a.x - b.x) > 14 || Math.abs(a.y - b.y) > 14) continue;
+        if (a.wreck && b.t === CAR.tank && typeof b.drv === 'number') continue; // flattened wrecks stay under the tracks
         const bMovable = typeof b.drv !== 'number';
         const imp = collideCars(a, b, bMovable);
         if (imp > 0 && bMovable) b.parked = false;

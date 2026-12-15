@@ -134,6 +134,15 @@ export function carCircles(car) {
   return out;
 }
 
+// Do two cars' bodies overlap? (no collision response)
+export function carsTouch(a, b) {
+  const ra = CAR_TYPES[a.t].len / 2 + CAR_TYPES[b.t].len / 2;
+  if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 > ra * ra) return false;
+  const cb = carCircles(b);
+  for (const p of carCircles(a)) for (const q of cb) if (Math.hypot(p[0] - q[0], p[1] - q[1]) < p[2] + q[2]) return true;
+  return false;
+}
+
 // Things on different levels (under / on a bridge) never touch.
 export const sameLv = (a, b) => (a.lv | 0) === (b.lv | 0);
 

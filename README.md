@@ -68,6 +68,7 @@ hosted anywhere.
 | Tab | player list |
 | T | skip one hour (for everyone in the game) |
 | K | sound on/off |
+| N | music on/off |
 | P | autoplay on/off (the AI plays for you) |
 | click / tap (in autoplay) | jump to a new place |
 | H | help overlay |
@@ -112,14 +113,15 @@ hosted anywhere.
   when you get in. Rare finds: the Volvo Amazon, an EPA-traktor (top speed 30 km/h) and Volvo BM
   farm tractors that drive anywhere. A **Stridsvagn 122** is hidden at a random dead end somewhere
 in the city (a new place every game): it
-  is nearly indestructible, crushes cars and lamp posts, and its turret (mouse, or Z / X) fires
+  is nearly indestructible, rolls right over other vehicles and flattens them into wrecks, knocks down lamp posts, and its turret (mouse, or Z / X) fires
   120 mm shells. Stealing it earns you 3 stars straight away, and it returns a few minutes after
   it is destroyed.
   Cars are fast: a Volvo 240 does about 160 km/h and a Saab 900 Turbo about 245, but the last
   part of the top speed comes slowly. Grass and dirt slow you to about 75 km/h, and a car that
   drives into water stalls and stops dead. Every car leaves tyre marks: faint rubber on asphalt,
   brown ruts on grass and gravel, and black skids when you brake or drift. Engines are kept
-  quiet in the mix. People scream when gunfire goes off near them and when they are hit.
+  quiet in the mix. Original chiptune music plays in the background (three tunes plus a faster
+  chase theme that kicks in at two wanted stars); **N** turns it on or off. People scream when gunfire goes off near them and when they are hit.
 - **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes

@@ -1,7 +1,7 @@
 // Game client: input, local player/car simulation, interpolation of server state, HUD.
 import { loadMapBrowser } from '../shared/map.js';
 import { CAR_TYPES, CAR, MAT, clamp, lerp, angDiff, carColor } from '../shared/constants.js';
-import { stepCar, collideCars, moveWalker, circleVsCar, carCircles } from '../shared/physics.js';
+import { stepCar, collideCars, carsTouch, moveWalker, circleVsCar, carCircles } from '../shared/physics.js';
 import { Renderer } from './render.js';
 import { Audio } from './audio.js';
 import { NetLink, LocalLink, HostLink, GuestLink, PROTO, newCode } from './net.js';
@@ -221,6 +221,7 @@ class Game {
       case 'tank': if (e.by !== me.id) { const r = this.roster.get(e.by); this.toast(`${r ? r.name : 'Someone'} has stolen the TANK!`, 4); } break;
       case 'horn': if (!(me.car && e.id === me.car.id)) A.horn(vol * 0.8); break;
       case 'crash': A.crash(vol * 0.6); R.sparks(e.x, e.y, 4); break;
+      case 'crush': if (!(this.bumped.get('c' + e.id) > this.time)) { A.crash(vol); A.thud(vol); R.sparks(e.x, e.y, 10); R.debris(e.x, e.y, 10, ['#3a3a3a', '#777', '#9ab']); } break;
       case 'door': A.door(vol); break;
       case 'weather': this.toast({ clear: 'Clear skies', cloudy: 'Clouds rolling in', rain: 'Rain', storm: 'Thunderstorm!', snow: 'Snowfall', fog: 'Fog over Mälaren' }[e.w] || e.w, 2.5); break;
       case 'busted': if (e.id !== me.id) { const p = this.roster.get(e.id); if (p) this.toast(`${p.name} got busted`, 2); } break;
@@ -389,6 +390,7 @@ class Game {
     this.winT = Math.max(0, this.winT - dt);
     if (this.hit('KeyT')) this.link.send({ type: 'cmd', time: 1 });
     if (this.hit('KeyK')) this.toast(A.toggle() ? 'Sound off' : 'Sound on', 1.2);
+    if (this.hit('KeyN')) { const on = !A.musicWanted; A.musicOn(on); try { localStorage.setItem('aros-music', on ? '1' : '0'); } catch {} this.toast(on ? 'Music on' : 'Music off', 1.2); }
     if (this.hit('KeyM')) { this.bigMap = !this.bigMap; $('bigmap').style.display = this.bigMap ? 'block' : 'none'; }
     if (this.hit('KeyH')) $('help').classList.toggle('show');
     $('scores').style.display = this.key('Tab') ? 'block' : 'none';
@@ -433,6 +435,7 @@ class Game {
     let sirenVol = 0; for (const c of cars) if (c.siren) sirenVol = Math.max(sirenVol, 1 - Math.hypot(c.x - me.x, c.y - me.y) / 90);
     if (me.car && me.car.siren) sirenVol = 1;
     A.siren(sirenVol, this.time);
+    A.musicIntense(me.wanted >= 2);
 
     // street name
     this.streetT -= dt;
@@ -668,13 +671,18 @@ class Game {
       impact = Math.max(impact, r.impact); skid = skid || r.skid;
       for (const o of cars) {
         if (Math.abs(o.x - c.x) > 14 || Math.abs(o.y - c.y) > 14 || o.sunk) continue;
+        if (T.key === 'tank' && (o.lv | 0) === (c.lv | 0) && CAR_TYPES[o.t].key !== 'tank' && carsTouch(c, o)) { // the tank rolls right over other vehicles
+          if (!o.wreck && !(this.bumped.get('c' + o.id) > this.time)) {
+            this.bumped.set('c' + o.id, this.time + 1.5); o.wreck = true; // flatten locally at once; the world confirms
+            R.sparks(o.x, o.y, 14); R.debris(o.x, o.y, 14, ['#3a3a3a', '#777', '#9ab', carColor(o.col)]); this.audio.crash(1); this.audio.thud(1);
+            R.shake = Math.max(R.shake, 0.45); c.vx *= 0.95; c.vy *= 0.95;
+            this.link.send({ type: 'hit', k: 'car', id: o.id, how: 'crush', dmg: 400, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) });
+          } else { c.vx *= 1 - 0.25 * dt / n; c.vy *= 1 - 0.25 * dt / n; R.shake = Math.max(R.shake, 0.12); } // bumping over the wreck
+          continue;
+        }
         const imp = collideCars(c, o, false);
         if (imp > 0) {
           impact = Math.max(impact, imp * (o.wreck || o.drv === 0 ? 1 : 0.8)); if (imp > 16 && Math.random() < 0.3 / n) this._flip(c, imp / 30);
-          if (T.key === 'tank' && imp > 1.5 && !o.wreck && !(this.bumped.get('c' + o.id) > this.time)) { // crush
-            this.bumped.set('c' + o.id, this.time + 0.8); R.sparks(o.x, o.y, 10); R.debris(o.x, o.y, 8, ['#3a3a3a', '#777', carColor(o.col)]); this.audio.crash(1);
-            this.link.send({ type: 'hit', k: 'car', id: o.id, how: 'crush', dmg: 160, vx: +c.vx.toFixed(2), vy: +c.vy.toFixed(2) });
-          }
         }
       }
     }

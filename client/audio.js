@@ -1,6 +1,6 @@
 // Tiny WebAudio synth: engine, horn, gunshots, explosions, sirens, rain/wind ambience.
 export class Audio {
-  constructor() { this.ctx = null; this.muted = false; }
+  constructor() { this.ctx = null; this.muted = false; try { this.musicWanted = localStorage.getItem('aros-music') !== '0'; } catch { this.musicWanted = true; } }
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
@@ -24,6 +24,7 @@ export class Audio {
     // siren
     this.sir = c.createOscillator(); this.sir.type = 'triangle'; this.sirG = c.createGain(); this.sirG.gain.value = 0;
     this.sir.connect(this.sirG); this.sirG.connect(this.master); this.sir.start();
+    if (this.musicWanted) this.musicOn(true);
   }
   toggle() { this.muted = !this.muted; if (this.master) this.master.gain.value = this.muted ? 0 : 0.5; return this.muted; }
   engine(on, speed, throttle) {
@@ -121,3 +122,107 @@ export class Audio {
     } else if (!on && this._sk) { this._sk.s.stop(); this._sk = null; }
   }
 }
+
+// ---------------------------------------------------------------- chiptune music
+// A small 4-channel tracker in the style of 8-bit consoles: a 25% pulse lead (with a quiet echo),
+// a 12.5% pulse arpeggio over the chord, a triangle bass and noise / pitch-drop drums. The tunes
+// are original. Notes are scheduled a little ahead of the audio clock so timing stays tight.
+const NOTE = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
+const midi = n => { const m = /^([A-G][#b]?)(\d)$/.exec(n); return NOTE[m[1]] + (+m[2] + 1) * 12; };
+const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+const CH = { m: [0, 3, 7], M: [0, 4, 7], m7: [0, 3, 7, 10], M7: [0, 4, 7, 11], s4: [0, 5, 7] };
+// lead: "NOTE:sixteenths" tokens, r = rest; one entry per bar (16 steps)
+const SONGS = [
+  { name: 'Aros Nights', bpm: 126, swing: 0, chords: ['A3m', 'F3M', 'C3M', 'G3M', 'A3m', 'F3M', 'C3M', 'G3M'], bass: 'oct8', drums: 'beat',
+    lead: ['E5:3 A5:3 E5:2 D5:2 C5:2 B4:2 C5:2', 'A4:4 C5:2 F5:4 E5:2 C5:2 A4:2', 'G4:3 C5:3 E5:2 G5:4 E5:2 C5:2', 'D5:4 B4:2 G4:2 r:2 G4:2 A4:2 B4:2',
+      'C5:2 E5:2 A5:4 G5:2 E5:2 C5:2 E5:2', 'F5:4 E5:2 C5:2 A4:4 C5:2 D5:2', 'E5:2 G5:2 C6:4 B5:2 G5:2 E5:4', 'D5:6 B4:2 G4:4 r:4'] },
+  { name: 'Svartån Drift', bpm: 108, swing: 0.12, chords: ['D3m7', 'G2M', 'A#2M', 'C3M', 'D3m7', 'G2M', 'A#2M', 'C3s4'], bass: 'walk', drums: 'half',
+    lead: ['D5:2 F5:2 A5:2 F5:2 G5:4 F5:2 E5:2', 'D5:4 B4:4 G4:2 B4:2 D5:4', 'F5:3 D5:3 A#4:2 C5:2 D5:2 F5:4', 'E5:6 G5:2 E5:2 C5:2 r:4',
+      'A5:4 G5:2 F5:2 E5:2 F5:2 D5:4', 'B4:2 D5:2 G5:4 F5:2 D5:2 B4:4', 'A#4:2 D5:2 F5:2 A#5:4 A5:2 F5:4', 'G5:4 E5:4 C5:4 E5:4'] },
+  { name: 'Mälaren Sunrise', bpm: 118, swing: 0, chords: ['C3M7', 'A2m7', 'F2M7', 'G2M', 'E3m', 'A2m', 'F2M', 'G2s4'], bass: 'oct8', drums: 'beat',
+    lead: ['G5:2 E5:2 C5:2 E5:2 G5:4 B5:4', 'A5:3 E5:3 C5:2 E5:4 G5:4', 'F5:2 A5:2 C6:4 A5:2 F5:2 E5:4', 'D5:4 G5:4 B5:4 D6:4',
+      'B5:3 G5:3 E5:2 B4:4 E5:4', 'C6:2 B5:2 A5:4 E5:2 C5:2 A4:4', 'A4:2 C5:2 F5:2 A5:2 G5:4 F5:4', 'G5:8 r:4 D5:2 F5:2'] },
+  { name: 'Chase', bpm: 152, swing: 0, chase: 1, chords: ['E3m', 'C3M', 'D3M', 'E3m', 'E3m', 'C3M', 'D3M', 'B2M'], bass: 'gallop', drums: 'drive',
+    lead: ['E5:1 r:1 E5:1 r:1 G5:2 E5:2 B5:2 A5:2 G5:2 F#5:2', 'E5:2 G5:2 C6:2 B5:2 G5:2 E5:2 C5:2 E5:2', 'F#5:2 A5:2 D6:4 C6:2 A5:2 F#5:4', 'G5:2 F#5:2 E5:4 B4:2 D5:2 E5:4',
+      'B5:1 r:1 B5:1 r:1 A5:2 G5:2 E5:2 G5:2 A5:2 B5:2', 'C6:4 B5:2 G5:2 E5:4 G5:4', 'A5:2 F#5:2 D5:2 F#5:2 A5:2 D6:2 C6:2 A5:2', 'D#5:4 F#5:4 B5:4 A5:4'] },
+];
+for (const s of SONGS) {
+  s.steps = s.lead.map(bar => { const out = new Array(16).fill(null); let i = 0; for (const tok of bar.trim().split(/\s+/)) { const [n, l] = tok.split(':'); if (n !== 'r' && i < 16) out[i] = [midi(n), +l]; i += +l; } return out; });
+  s.ch = s.chords.map(c => { const m = /^([A-G]#?)(\d)(\w+)$/.exec(c); return { root: NOTE[m[1]] + (+m[2] + 1) * 12, iv: CH[m[3]] }; });
+}
+export const SONG_NAMES = SONGS.map(s => s.name);
+
+export const MusicMixin = {
+  _pulse(d) {
+    const c = this.ctx, N = 32, re = new Float32Array(N), im = new Float32Array(N);
+    for (let n = 1; n < N; n++) re[n] = 2 / (n * Math.PI) * Math.sin(n * Math.PI * d);
+    return c.createPeriodicWave(re, im);
+  },
+  musicOn(on) {
+    this.musicWanted = on;
+    if (!this.ctx) return;
+    if (!this.mus) {
+      const c = this.ctx;
+      this.musG = c.createGain(); this.musG.gain.value = 0; this.musG.connect(this.master);
+      this.w25 = this._pulse(0.25); this.w12 = this._pulse(0.125);
+      this.mus = { song: 0, bar: 0, step: 0, t: 0, loops: 0, intense: false };
+      setInterval(() => this._musTick(), 40);
+    }
+    const t = this.ctx.currentTime;
+    this.musG.gain.cancelScheduledValues(t); this.musG.gain.setTargetAtTime(on ? 0.2 : 0, t, 0.3);
+    if (on && this.mus.t < t) this.mus.t = t + 0.1;
+  },
+  musicIntense(v) { if (this.mus) this.mus.wantChase = v; },
+  _musNote(wave, f, t, dur, vol, slide = 0) {
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+    if (typeof wave === 'string') o.type = wave; else o.setPeriodicWave(wave);
+    o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(f * slide, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.006);
+    g.gain.setValueAtTime(vol * 0.75, t + Math.min(dur * 0.4, 0.08)); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.musG); o.start(t); o.stop(t + dur + 0.02);
+  },
+  _musNoise(t, dur, vol, freq, type = 'highpass') {
+    const c = this.ctx, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise; f.type = type; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.musG); s.start(t, Math.random()); s.stop(t + dur + 0.02);
+  },
+  _musTick() {
+    const M = this.mus, c = this.ctx;
+    if (!this.musicWanted || !c || c.state !== 'running') return;
+    const now = c.currentTime;
+    if (M.t < now - 0.25) M.t = now + 0.05;            // tab was asleep: pick up from here
+    while (M.t < now + 0.15) {
+      const S = SONGS[M.song], sp = 60 / S.bpm / 4, st = M.step, ch = S.ch[M.bar], bar = S.steps[M.bar];
+      const t = M.t + (st % 2 ? S.swing * sp : 0);
+      // lead + echo
+      const ld = bar[st];
+      if (ld) { const d = ld[1] * sp * 0.92; this._musNote(this.w25, hz(ld[0]), t, d, 0.13); this._musNote(this.w25, hz(ld[0]), t + sp * 3, d, 0.04); }
+      // arpeggio: chord tones cycling every 16th, an octave up
+      const iv = ch.iv; this._musNote(this.w12, hz(ch.root + 12 + iv[st % iv.length]), t, sp * 0.8, 0.035);
+      // bass
+      const root = ch.root - 12;
+      if (S.bass === 'oct8') { if (st % 2 === 0) this._musNote('triangle', hz(root + (st % 4 === 2 ? 12 : 0)), t, sp * 1.7, 0.3); }
+      else if (S.bass === 'gallop') { if (st % 4 !== 1) this._musNote('triangle', hz(root + (st % 8 === 6 ? 12 : 0)), t, sp * 0.9, 0.3); }
+      else if (st % 4 === 0) { const w = [0, 7, 12, iv[1]][(st / 4) | 0]; this._musNote('triangle', hz(root + w), t, sp * 3.6, 0.3); }
+      // drums
+      const kick = S.drums === 'half' ? st === 0 || st === 10 : S.drums === 'drive' ? st % 4 === 0 || st === 14 : st === 0 || st === 8 || st === 10;
+      const snare = S.drums === 'half' ? st === 8 : st === 4 || st === 12;
+      if (kick) this._musNote('triangle', 150, t, 0.12, 0.45, 0.3);
+      if (snare) { this._musNoise(t, 0.12, 0.2, 1800, 'bandpass'); this._musNote('triangle', 220, t, 0.06, 0.15, 0.5); }
+      if (st % 2 === 0 || S.drums === 'drive') this._musNoise(t, 0.03, st % 4 === 2 ? 0.07 : 0.035, 7000);
+      // advance
+      M.t += sp;
+      if (++M.step === 16) {
+        M.step = 0;
+        if (++M.bar === 8) {
+          M.bar = 0; M.loops++;
+          const chase = SONGS.findIndex(s => s.chase);
+          if (M.wantChase && M.song !== chase) { M.song = chase; M.loops = 0; }
+          else if (!M.wantChase && (M.song === chase || M.loops >= 2)) { M.loops = 0; M.song = M.song === chase ? (M.last ?? 0) : (M.song + 1) % chase; M.last = M.song; }
+        }
+      }
+    }
+  },
+};
+Object.assign(Audio.prototype, MusicMixin);
