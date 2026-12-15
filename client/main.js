@@ -524,7 +524,7 @@ class Game {
     let dist = this.map.raycast(sx, sy, dx, dy, range), hit = null;
     const test = (x, y, r) => { const fx = x - sx, fy = y - sy, t = fx * dx + fy * dy; if (t < 0 || t > dist) return -1; const px = fx - dx * t, py = fy - dy * t; return px * px + py * py < r * r ? t : -1; };
     for (const e of peds) { if (e.st === 2 || this.killed.has(e.id)) continue; const t = test(e.x, e.y, 0.5); if (t >= 0) { dist = t; hit = { k: 'ped', id: e.id }; } }
-    for (const c of cars) { if (c.sunk) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id }; } } }
+    for (const c of cars) { if (c.sunk || c.id === this._ownCar) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id }; } } }
     for (const p of players) { if (p.dead) continue; const t = test(p.x, p.y, p.car >= 0 ? 1.2 : 0.55); if (t >= 0 && t < dist) { dist = t; hit = p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id }; } }
     return { dist, hit };
   }
@@ -541,7 +541,7 @@ class Game {
     };
     for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) add(e.x, e.y, { k: 'ped', id: e.id });
     for (const p of players) if (!p.dead) add(p.x, p.y, p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id });
-    if (withCars) for (const c of cars) if (!c.sunk && !c.wreck) add(c.x, c.y, { k: 'car', id: c.id });
+    if (withCars) for (const c of cars) if (!c.sunk && !c.wreck && c.id !== this._ownCar) add(c.x, c.y, { k: 'car', id: c.id });
     return out.sort((p, q) => p[0] - q[0]);
   }
 
@@ -591,6 +591,7 @@ class Game {
     }
     if (w.kind === 'proj') {
       const q = makeProjectile(w.proj, me.x, me.y, me.a, me.id);
+      if (this._ownCar != null) q.ownCar = this._ownCar;
       this.projs.push(q);
       this.link.send({ type: 'proj', p: w.proj, x: me.x, y: me.y, a: me.a });
       if (w.proj === 'rocket') { R.muzzle(me.x, me.y, me.a); A.rocket(1); } else A.throw(1);
@@ -603,7 +604,7 @@ class Game {
       const q = this.projs[i];
       let det = stepProjectile(q, this.map, dt);
       if (!det && (q.k === 'rocket' || q.k === 'shell') && !q.remote) {
-        for (const c of cars) if (!c.sunk && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
+        for (const c of cars) if (!c.sunk && c.id !== q.ownCar && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
         if (!det) for (const p of players) if (!p.dead && Math.hypot(p.x - q.x, p.y - q.y) < 1.2) { det = true; break; }
         if (!det) for (const e of peds) if (e.st !== 2 && Math.hypot(e.x - q.x, e.y - q.y) < 1) { det = true; break; }
       }
@@ -740,6 +741,9 @@ class Game {
     // ---- car weapons
     this.cwT -= dt;
     if (c.cw && c.ca > 0 && this.cwT <= 0 && !c.rollV && (this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot))) this._carWeapon(c, cars, peds, players);
+    // ---- drive-by: your own gun out of the side windows (cars without a weapon of their own)
+    this.fireT -= dt;
+    if (!(c.cw && c.ca > 0) && !T.cannon && !c.rollV && (this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot))) this._driveBy(c, T, cars, peds, players);
     // ---- drive-in shops
     let shNear = null;
     for (const sh of map.shops) {
@@ -816,6 +820,39 @@ class Game {
     else if (kind === PROP.BIN) { R.debris(x, y, 10, ['#3a5a3a', '#d8d0b0', '#8a6a4a', '#c0c8d0']); R.addDecal({ k: 'litter', x, y, s: Math.random() * 1e4 | 0 }); this.audio.door(vol); }
     else if (kind === PROP.BENCH) { R.debris(x, y, 12, ['#7a5230', '#5a3a20']); this.audio.crash(vol * 0.5); }
     else { R.sparks(x, y, 6); this.audio.crash(vol * 0.6); }
+  }
+
+  // Lean out of the window and fire the weapon in your hands. Aim with the mouse; with the keyboard
+  // (or on autoplay) it locks onto the nearest target off either side, else fires out of the driver's
+  // window. You can't shoot through the bonnet or the boot, so the aim is kept to the side windows.
+  _driveBy(c, T, cars, peds, players) {
+    const me = this.me, w = WEAPONS[me.w];
+    if (this.fireT > 0 || me.ammo[me.w] <= 0 || w.kind === 'melee' || w.kind === 'flame') return;
+    const MIN = 0.4, MAX = Math.PI - 0.4, ok = rel => Math.abs(rel) > MIN && Math.abs(rel) < MAX;
+    let a = null;
+    if (!this.auto && this.time - this.mouse.t < 2.5) { const [wx, wy] = this.renderer.screenToWorld(this.mouse.x, this.mouse.y); a = Math.atan2(wy - c.y, wx - c.x); }
+    else {
+      let bd = w.range ? Math.min(w.range, 24) : 24;
+      const consider = (x, y) => {
+        const d = Math.hypot(x - c.x, y - c.y), aa = Math.atan2(y - c.y, x - c.x);
+        if (d < bd && d > 1.5 && ok(angDiff(c.a, aa)) && this.map.raycast(c.x, c.y, (x - c.x) / d, (y - c.y) / d, d) >= d - 0.6) { bd = d; a = aa; }
+      };
+      for (const p of players) if (!p.dead && !p.mate) consider(p.x, p.y);
+      if (a === null) for (const o of cars) if (o.siren && !o.wreck && o.id !== c.id) consider(o.x, o.y);
+      if (a === null) for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) consider(e.x, e.y);
+      if (a === null) a = c.a - Math.PI / 2;                        // out of the driver's (left) window
+    }
+    let rel = angDiff(c.a, a);
+    if (Math.abs(rel) < MIN) rel = Math.sign(rel || -1) * MIN; else if (Math.abs(rel) > MAX) rel = Math.sign(rel) * MAX;
+    a = c.a + rel;
+    const sd = Math.sign(rel), na = c.a + sd * Math.PI / 2, fwd = Math.cos(rel) * T.len * 0.25;
+    const ox = c.x + Math.cos(na) * (T.wid / 2 + 0.25) + Math.cos(c.a) * fwd, oy = c.y + Math.sin(na) * (T.wid / 2 + 0.25) + Math.sin(c.a) * fwd;
+    const sv = [me.x, me.y, me.a];
+    me.x = ox - Math.cos(a) * 0.5; me.y = oy - Math.sin(a) * 0.5; me.a = a; this._ownCar = c.id;
+    this._fire(w, cars, peds, players);
+    [me.x, me.y, me.a] = sv; this._ownCar = null;
+    this.fireT = w.rate * 1.15;
+    me.ammo[me.w]--;
   }
 
   _carWeapon(c, cars, peds, players) {
@@ -948,6 +985,7 @@ class Game {
     this._arrows(v.players);
     this.hudT -= dt;
     if (this.hudT <= 0) { this.hudT = 0.1; this._hud(); }
+    if (this.me.car) this._speedo(this.me.car);
     this._minimap(cars, players);
   }
 
@@ -1019,7 +1057,6 @@ class Game {
     const c = me.car;
     $('carhud').style.display = c ? 'block' : 'none';
     if (c) {
-      $('speed').textContent = Math.round(Math.hypot(c.vx, c.vy) * 3.6) + ' km/h';
       $('carhp').style.width = clamp(c.hp / CAR_TYPES[c.t].hp * 100, 0, 100) + '%';
       $('carname').textContent = CAR_TYPES[c.t].name.toUpperCase();
     }
@@ -1027,6 +1064,40 @@ class Game {
     $('netinfo').textContent = (this.link.code ? `GAME ${this.link.code} · ` : '') + (this.link.online ? `ONLINE · ${humans} player${humans === 1 ? '' : 's'}` : 'OFFLINE') +
       (this.opts && !this.opts.cops ? ' · NO COPS' : '') + (this.opts && this.opts.teams ? ' · TEAMS' : '');
     if (this.key('Tab')) this._scoreboard();
+  }
+
+  // Analog speedometer: a 240° dial scaled to the car's top speed, red zone near the top end,
+  // a glowing needle that swings smoothly and a digital read-out (R when reversing).
+  _speedo(c) {
+    const cv = $('speedo'); if (!cv) return;
+    const T = CAR_TYPES[c.t], g = cv.getContext('2d'), W = cv.width, H = cv.height, cx = W / 2, cy = 66, R = 58;
+    const kmh = Math.hypot(c.vx, c.vy) * 3.6, rev = Math.cos(c.a) * c.vx + Math.sin(c.a) * c.vy < -0.5;
+    const max = Math.max(40, Math.ceil(T.maxSpeed * 3.6 * 0.78 / 20) * 20), step = max > 240 ? 60 : max > 120 ? 40 : 20;
+    this._needle = this._needle == null ? kmh : this._needle + (kmh - this._needle) * 0.25;
+    const A0 = Math.PI * 0.75, SW = Math.PI * 1.5, ang = v => A0 + SW * clamp(v / max, 0, 1.04);
+    g.clearRect(0, 0, W, H);
+    // body
+    g.fillStyle = 'rgba(8,8,16,0.82)'; g.beginPath(); g.arc(cx, cy, R + 4, 0, 6.2832); g.fill();
+    g.lineWidth = 2; g.strokeStyle = '#41e2ff'; g.shadowColor = '#41e2ff'; g.shadowBlur = 8; g.beginPath(); g.arc(cx, cy, R + 3, 0, 6.2832); g.stroke(); g.shadowBlur = 0;
+    // red zone
+    g.lineWidth = 6; g.strokeStyle = 'rgba(255,60,60,0.8)'; g.beginPath(); g.arc(cx, cy, R - 5, ang(max * 0.82), ang(max)); g.stroke();
+    // ticks + numbers
+    g.font = '7px "Press Start 2P", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let v = 0; v <= max; v += step / 2) {
+      const a = ang(v), big = v % step === 0, r0 = big ? R - 11 : R - 7;
+      g.strokeStyle = big ? '#fff' : '#8a8aa0'; g.lineWidth = big ? 2 : 1;
+      g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * (R - 2), cy + Math.sin(a) * (R - 2)); g.stroke();
+      if (big) { g.fillStyle = v >= max * 0.82 ? '#ff6a6a' : '#d8d8e8'; g.fillText(String(v), cx + Math.cos(a) * (R - 21), cy + Math.sin(a) * (R - 21)); }
+    }
+    // needle
+    const a = ang(this._needle);
+    g.strokeStyle = '#ff4fd8'; g.lineWidth = 3; g.lineCap = 'round'; g.shadowColor = '#ff4fd8'; g.shadowBlur = 10;
+    g.beginPath(); g.moveTo(cx - Math.cos(a) * 8, cy - Math.sin(a) * 8); g.lineTo(cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8)); g.stroke();
+    g.shadowBlur = 0; g.fillStyle = '#1a1a26'; g.beginPath(); g.arc(cx, cy, 6, 0, 6.2832); g.fill(); g.strokeStyle = '#ff4fd8'; g.lineWidth = 2; g.stroke();
+    // digital read-out
+    g.fillStyle = '#fff'; g.font = '13px "Press Start 2P", monospace'; g.shadowColor = '#000'; g.shadowOffsetX = g.shadowOffsetY = 2;
+    g.fillText(String(Math.round(kmh)), cx, cy + 30); g.shadowOffsetX = g.shadowOffsetY = 0;
+    g.font = '6px "Press Start 2P", monospace'; g.fillStyle = rev ? '#ffd23a' : '#8a8aa0'; g.fillText(rev ? 'R  km/h' : 'km/h', cx, cy + 44);
   }
 
   _scoreboard() {

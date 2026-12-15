@@ -59,7 +59,7 @@ hosted anywhere.
 | Shift | sprint flat out (you always run) |
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
-| F / Ctrl / left click | shoot (mouse aims on foot) / fire the car's weapon |
+| F / Ctrl / left click | shoot (mouse aims) / fire the car's weapon / drive-by out of the side windows |
 | mouse, Z / X (in the tank) | aim the turret |
 | 1–9, Z / X, wheel | switch weapon |
 | Q | horn |
@@ -119,7 +119,12 @@ in the city (a new place every game): it
   Cars are fast: a Volvo 240 does about 160 km/h and a Saab 900 Turbo about 245, but the last
   part of the top speed comes slowly. Grass and dirt slow you to about 75 km/h, and a car that
   drives into water stalls and stops dead. Every car leaves tyre marks: faint rubber on asphalt,
-  brown ruts on grass and gravel, and black skids when you brake or drift. Engines are kept
+  brown ruts on grass and gravel, and black skids when you brake or drift. An analog speedometer
+  (scaled to each car's top speed, red zone at the top end) sits in the corner while you drive.
+- **Drive-bys**: in a car without a weapon of its own, shooting leans out of the window with the
+  gun in your hands. The mouse aims (out of either side window, never through the windscreen);
+  with the keyboard it locks onto the nearest rival, police car or pedestrian off to the side.
+  Rockets and grenades work too, so mind the blast. Engines are kept
   quiet in the mix. Original chiptune music plays in the background (three tunes plus a faster
   chase theme that kicks in at two wanted stars); **N** turns it on or off. People scream when gunfire goes off near them and when they are hit.
 - **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and

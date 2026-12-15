@@ -281,6 +281,11 @@ export class Autopilot {
       }
       if (!fwd && me.wanted >= 2) for (const o of cars) if (o.siren && Math.hypot(o.x - car.x, o.y - car.y) < 25) fire = true;
     }
+    // no car gun: drive-by with the handgun at rivals (and at the cops when they're on us)
+    if (!(car.cw && car.ca > 0)) {
+      for (const p of players) if (!p.dead && !p.mate && Math.hypot(p.x - car.x, p.y - car.y) < 16) fire = true;
+      if (me.wanted >= 2) for (const o of cars) if (o.siren && Math.hypot(o.x - car.x, o.y - car.y) < 14) fire = true;
+    }
     // time to park and get out
     if (this.driveT > this.maxDrive) {
       desired = 0;
