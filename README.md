@@ -147,7 +147,7 @@ in the city (a new place every game): it
   have their own tyre grip: brake while turning and the weight moves onto the nose, the rear
   tyres let go and the tail swings out; hold throttle and steering to keep it sideways, ease off
   the steering to straighten up, or steer the other way to catch it, with counter-steer
-  assist so it works on a keyboard; hold brake and steering all the way for a 180° J-turn;
+  assist so it works on a keyboard; hold brake or handbrake and full lock and the car keeps rotating past 90° for a 180° spin (release the steering to stop it); throttle loads the rear tyres and drives the car forward out of a slide;
   Space is the handbrake), crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic (people caught in gunfire sprint for it, and anyone you wound runs flat out), and traffic AI that follows lanes, respects one-way streets, brakes and overtakes

@@ -27,7 +27,7 @@ export function stepCar(car, inp, map, dt) {
     // stretch to full speed takes a long, straight run
     else vf += T.accel * inp.th * dt * Math.pow(Math.max(0, 1 - vf / top), 1.8);
   } else if (inp.th < 0) {
-    if (vf > 0.5) vf += T.brake * dt * inp.th * (1 - (car.drift || 0) * 0.35); // locked-up rear: a sliding car sheds speed a bit slower
+    if (vf > 0.5) vf += T.brake * dt * inp.th * (1 - (car.drift || 0) * 0.5); // locked-up rear: a sliding car sheds speed slower
     else vf += T.accel * 0.6 * inp.th * dt * Math.max(0, 1 + vf / (top * 0.3));
   }
   // hills: gravity along the terrain slope (decks are level enough to ignore)
@@ -36,7 +36,7 @@ export function stepCar(car, inp, map, dt) {
   vf -= vf * (offroad ? 0.15 : 0.02) * dt;
   const roll = (inp.th === 0 ? 2.2 : 0.6) * dt;
   vf = Math.abs(vf) < roll ? 0 : vf - Math.sign(vf) * roll;
-  if (inp.hb) { const b = 9 * dt; vf = Math.abs(vf) < b ? 0 : vf - Math.sign(vf) * b; }
+  if (inp.hb) { const b = 9 * (1 - (car.drift || 0) * 0.45) * dt; vf = Math.abs(vf) < b ? 0 : vf - Math.sign(vf) * b; }
 
   // ---- grip, steering and the brake-drift
   // Real drifting: braking while turning throws the weight onto the nose, the unloaded rear tyres
@@ -46,37 +46,46 @@ export function stepCar(car, inp, map, dt) {
   // you straighten up. Normal driving and the AI keep the grippy arcade model.
   const braking = (inp.th < 0 && vf > 5) || (inp.th > 0 && vf < -5);
   const can = !T.armor && !car.ai && !inWater;
-  const slipA = vf > 1 ? Math.atan2(Math.abs(vr), vf) : 0;
+  const speed = Math.hypot(vf, vr);
+  const slipA = speed > 1 ? Math.atan2(Math.abs(vr), vf) : 0;   // 0 = straight, pi/2 = sideways, pi = sliding backwards
+  const spinIn = (inp.hb || inp.th < 0) && Math.abs(inp.st) > 0.25; // brake/handbrake + lock: keep rotating (180s)
   let dr = car.drift || 0;
   if (can && (braking || inp.hb) && Math.abs(inp.st) > 0.25 && vf > 7) dr = Math.min(1, dr + dt * 6);      // rear lets go
-  else if (can && dr > 0 && vf > 4 && (slipA > 0.1 || Math.abs(inp.st) > 0.25))
-    dr = Math.max(0, dr - dt * (inp.th > 0 && Math.abs(inp.st) > 0.25 ? 0.4 : inp.th > 0 ? 1.1 : 1.4)); // short slides                                                     // holding the slide
+  else if (can && dr > 0 && spinIn && speed > 2.5) dr = Math.max(0, dr - dt * 0.15);                        // still spinning
+  else if (can && dr > 0 && speed > 4 && (slipA > 0.1 || Math.abs(inp.st) > 0.25))
+    dr = Math.max(0, dr - dt * (inp.th > 0 && Math.abs(inp.st) > 0.25 ? 0.4 : inp.th > 0 ? 1.1 : 1.4)); // short slides
   else dr = Math.max(0, dr - dt * 4.5);                                                                        // tyres bite again
   car.drift = dr;
 
-  if (dr > 0 && vf > 2) {
+  if (dr > 0 && speed > 2) {
     const L = T.len * 0.6, a = L * 0.5, b = L * 0.5, I = a * b * 1.15;
     const env = (1 - snow * 0.55) * (offroad ? 0.8 : 1) * (T.grip / 7.5);
-    const FfMax = 14 * env;                                          // front axle grip (m/s^2 of the car)
-    let rear = 1 - dr * (inp.hb ? 0.85 : inp.th < 0 ? 0.84 : inp.th > 0 ? 0.66 : 0.68);
-    rear += (0.85 - rear) * clamp((slipA - 0.8) / 0.35, 0, 1);       // past ~45-65 deg the tyres catch before a full spin
-    const FrMax = 14 * env * rear;
+    // throttle loads the rear: more side grip and drive, so power pulls the car forward out of the slide
+    let rear = 1 - dr * (inp.hb ? 0.85 : inp.th < 0 ? 0.84 : inp.th > 0 ? 0.5 : 0.68);
+    if (!spinIn) rear += (0.85 - rear) * clamp((Math.min(slipA, 1.6) - 0.8) / 0.35, 0, 1); // catch before a full spin unless you're asking for one
+    // past ~70 deg with the brakes on the locked fronts stop pulling the nose back to the travel
+    // direction, so the car can carry its rotation round to 180
+    const fk = spinIn ? 1 - 0.75 * clamp((slipA - 1.1) / 0.6, 0, 1) : 1;
+    const FfMax = 14 * env * fk, FrMax = 14 * env * rear;
     const C = 75;                                                    // cornering stiffness per axle (per rad)
+    if (inp.th > 0 && vf > 0) vf += T.accel * 0.45 * inp.th * dt * Math.max(0, 1 - vf / top); // drive out of the slide
     const n = 4, h = dt / n; let r = car.av;
     for (let k = 0; k < n; k++) {
-      const vx = Math.max(vf, 1);
+      const vx = Math.max(Math.abs(vf), 1), fwd = vf > 0;
       // Counter-steer assist: once the tail is out the front wheels follow the direction of travel
       // and the stick only sets how hard they pull into the turn (full lock = deeper angle, centred =
       // the car straightens, opposite lock = catch it). Before that the wheels steer from the body.
       const fva = Math.atan2(vr + a * r, vx), beta = Math.atan2(Math.abs(vr), vx);
-      const w = clamp(beta / 0.22, 0, 1);
-      const delta = clamp((1 - w) * inp.st * 0.5 + w * (fva + inp.st * 0.14), -0.7, 0.7);
+      const w = fwd ? clamp(beta / 0.22, 0, 1) : 0;
+      const delta = fwd ? clamp((1 - w) * inp.st * 0.5 + w * (fva + inp.st * 0.14), -0.7, 0.7) : -inp.st * 0.3;
       const af = fva - delta, ar = Math.atan2(vr - b * r, vx);
       const Ff = -FfMax * Math.tanh(C * af / FfMax), Fr = -FrMax * Math.tanh(C * ar / FrMax);
       const cd = Math.cos(delta), sd = Math.sin(delta);
-      const dvr = Ff * cd + Fr - vf * r, drr = (a * Ff * cd - b * Fr) / I, dvf = -Ff * sd + vr * r;
+      let drr = (a * Ff * cd - b * Fr) / I;
+      if (spinIn) drr += inp.st * 3.2 * clamp(speed / 10, 0, 1) * clamp((slipA - 0.2) / 0.5, 0, 1) * (slipA < 2.6 ? 1 : 0.2);     // weight on the steered nose keeps the yaw going
+      const dvr = Ff * cd + Fr - vf * r, dvf = -Ff * sd + vr * r;
       vr += dvr * h; r += drr * h; vf += dvf * h;
-      r *= 1 - 1.8 * h;                                              // yaw damping (no pendulum wobble)
+      r *= 1 - (spinIn ? (slipA > 2.4 ? 3.5 : 1.1) : 1.8) * h;                             // yaw damping (no pendulum wobble)
     }
     car.av = r; car.a += r * dt;
   } else {
