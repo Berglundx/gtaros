@@ -316,6 +316,15 @@ export class Renderer {
       this.spawn({ k: 'fire', x: x + Math.cos(a) * 0.8, y: y + Math.sin(a) * 0.8, z: 0.8, vx: Math.cos(aa) * sp + bvx, vy: Math.sin(aa) * sp + bvy, vz: 0.5, life, max: life, drag: 1 });
     }
   }
+  // A window blown out: glittering shards thrown along the shot, carried with the car.
+  glass(x, y, a, bvx = 0, bvy = 0) {
+    const cols = ['#e8fbff', '#bfeaff', '#9fd8ff', '#ffffff', '#cfe8f0'];
+    for (let i = 0; i < 22; i++) {
+      const aa = a + (Math.random() - 0.5) * 1.6, s = 2 + Math.random() * 7;
+      this.spawn({ k: 'debris', x, y, z: 1.1, vx: Math.cos(aa) * s + bvx * 0.8, vy: Math.sin(aa) * s + bvy * 0.8, vz: 1 + Math.random() * 3, life: 0.5 + Math.random() * 0.7, max: 1.2, col: cols[i % cols.length] });
+    }
+    for (let i = 0; i < 4; i++) this.spawn({ k: 'muzzle', x: x + (Math.random() - 0.5) * 0.8, y: y + (Math.random() - 0.5) * 0.8, z: 1, vx: bvx, vy: bvy, vz: 0, life: 0.06, max: 0.06 });
+  }
   debris(x, y, n, cols) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 2 + Math.random() * 6; this.spawn({ k: 'debris', x, y, z: 0.8, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 2 + Math.random() * 4, life: 1 + Math.random(), max: 2, col: cols[i % cols.length] }); } }
   bolt(x, y, x1, y1) { this.spawn({ k: 'bolt', x, y, x1, y1, z: 0, vx: 0, vy: 0, vz: 0, life: 0.12, max: 0.12 }); }
   tracer(x, y, a, d) { this.spawn({ k: 'tracer', x, y, a, d, z: 1, vx: 0, vy: 0, vz: 0, life: 0.08, max: 0.08 }); }

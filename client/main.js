@@ -34,6 +34,7 @@ class Game {
     this.killed = new Set();
     this.tracks = new Map();
     this.view = { cars: [], peds: [], players: [] };
+    this.glass = new Map(); // car id -> windows already shot out
     this.weather = 'clear'; this.wi = 0; this.snow = 0; this.clock = 22.5;
     this.lastStreet = null; this.pendingEnter = false; this.bigMap = false;
     this.pilot = new Autopilot(this); this.auto = false;
@@ -253,6 +254,7 @@ class Game {
     const shots = e.s || [[e.a, e.d || 30]];
     if (w.kind === 'melee') return;
     this._panicScreams(e.x, e.y);
+    if (e.gw) { R.glass(e.x, e.y, shots[0][0], 0, 0); A.glass(vol); }
     if (w.kind === 'electro') { R.bolt(e.x, e.y, e.tx ?? e.x + Math.cos(shots[0][0]) * shots[0][1], e.ty ?? e.y + Math.sin(shots[0][0]) * shots[0][1]); A.zap(vol); return; }
     if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0], w.range); A.flame(vol); return; }
     R.muzzle(e.x, e.y, shots[0][0]);
@@ -543,14 +545,31 @@ class Game {
     for (let k = 1; k <= n; k++) { const i = (me.w + d * k + n * 2) % n; if (me.ammo[i] > 0) { me.w = i; return; } }
   }
 
+  // Can a shot from my level reach something at level o.lv? Same level always; across levels only
+  // where the deck is low (ramp ends), so bullets fired on a bridge don't vanish into the traffic
+  // underneath and shots from under a bridge don't hit people up on it.
+  _lvReach(o) {
+    const me = this.me, a = me.lv | 0, b = o.lv | 0;
+    if (a === b) return true;
+    const z = b ? (o.z != null ? o.z : this.map.deckZ(o.x, o.y, 5)) : (me.z || 0);
+    return z < 2.2;
+  }
+  // Raycast for shots: up on a deck only buildings stop a bullet (it flies over the railings).
+  _shotRay(x, y, dx, dy, len) {
+    if (!(this.me.lv | 0) || (this.me.z || 0) < 2.2) return this.map.raycast(x, y, dx, dy, len);
+    const m = this.map, step = m.cell * 0.5;
+    for (let t = 0; t < len; t += step) if (m.mat(x + dx * t, y + dy * t) === MAT.BUILDING) return t;
+    return len;
+  }
+
   // Ray against peds / cars / players. Returns { dist, hit }.
   _ray(sx, sy, a, range, cars, peds, players) {
     const dx = Math.cos(a), dy = Math.sin(a);
-    let dist = this.map.raycast(sx, sy, dx, dy, range), hit = null;
+    let dist = this._shotRay(sx, sy, dx, dy, range), hit = null;
     const test = (x, y, r) => { const fx = x - sx, fy = y - sy, t = fx * dx + fy * dy; if (t < 0 || t > dist) return -1; const px = fx - dx * t, py = fy - dy * t; return px * px + py * py < r * r ? t : -1; };
-    for (const e of peds) { if (e.st === 2 || this.killed.has(e.id)) continue; const t = test(e.x, e.y, 0.5); if (t >= 0) { dist = t; hit = { k: 'ped', id: e.id }; } }
-    for (const c of cars) { if (c.sunk || c.id === this._ownCar) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id }; } } }
-    for (const p of players) { if (p.dead) continue; const t = test(p.x, p.y, p.car >= 0 ? 1.2 : 0.55); if (t >= 0 && t < dist) { dist = t; hit = p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id }; } }
+    for (const e of peds) { if (e.st === 2 || this.killed.has(e.id) || !this._lvReach(e)) continue; const t = test(e.x, e.y, 0.5); if (t >= 0) { dist = t; hit = { k: 'ped', id: e.id }; } }
+    for (const c of cars) { if (c.sunk || c.id === this._ownCar || !this._lvReach(c)) continue; for (const [cx, cy, r] of carCircles(c)) { const t = test(cx, cy, r); if (t >= 0 && t < dist) { dist = t; hit = { k: 'car', id: c.id }; } } }
+    for (const p of players) { if (p.dead || !this._lvReach(p)) continue; const t = test(p.x, p.y, p.car >= 0 ? 1.2 : 0.55); if (t >= 0 && t < dist) { dist = t; hit = p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id }; } }
     return { dist, hit };
   }
 
@@ -561,19 +580,19 @@ class Game {
       const dx = x - me.x, dy = y - me.y, d = Math.hypot(dx, dy);
       if (d > range || d < 0.01) return;
       if (Math.abs(angDiff(a, Math.atan2(dy, dx))) > cone + 0.4 / Math.max(d, 1)) return;
-      if (this.map.raycast(me.x, me.y, dx / d, dy / d, d) < d - 0.6) return;
+      if (this._shotRay(me.x, me.y, dx / d, dy / d, d) < d - 0.6) return;
       out.push([d, h, x, y]);
     };
-    for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) add(e.x, e.y, { k: 'ped', id: e.id });
-    for (const p of players) if (!p.dead) add(p.x, p.y, p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id });
-    if (withCars) for (const c of cars) if (!c.sunk && !c.wreck && c.id !== this._ownCar) add(c.x, c.y, { k: 'car', id: c.id });
+    for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id) && this._lvReach(e)) add(e.x, e.y, { k: 'ped', id: e.id });
+    for (const p of players) if (!p.dead && this._lvReach(p)) add(p.x, p.y, p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id });
+    if (withCars) for (const c of cars) if (!c.sunk && !c.wreck && c.id !== this._ownCar && this._lvReach(c)) add(c.x, c.y, { k: 'car', id: c.id });
     return out.sort((p, q) => p[0] - q[0]);
   }
 
   _fire(w, cars, peds, players) {
     const me = this.me, R = this.renderer, A = this.audio;
     const sx = me.x + Math.cos(me.a) * 0.5, sy = me.y + Math.sin(me.a) * 0.5;
-    const send = (shots, hits, extra = {}) => { if (WEAPONS[me.w].kind !== 'melee') this._panicScreams(sx, sy); this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...extra }); };
+    const send = (shots, hits, extra = {}) => { if (WEAPONS[me.w].kind !== 'melee') this._panicScreams(sx, sy); this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...(this._glassFlag ? { gw: 1 } : {}), ...extra }); };
     if (w.kind === 'melee') {
       const t = this._cone(me.a, w.range, 0.8, cars, peds, players)[0];
       if (t) { R.blood(t[2], t[3], 3); A.punch(1); send([[me.a, t[0]]], [t[1]]); }
@@ -617,6 +636,7 @@ class Game {
     if (w.kind === 'proj') {
       const q = makeProjectile(w.proj, me.x, me.y, me.a, me.id);
       if (this._ownCar != null) q.ownCar = this._ownCar;
+      q.lv = me.lv | 0; q.z0 = me.z || 0;
       this.projs.push(q);
       this.link.send({ type: 'proj', p: w.proj, x: me.x, y: me.y, a: me.a });
       if (w.proj === 'rocket') { R.muzzle(me.x, me.y, me.a); A.rocket(1); } else A.throw(1);
@@ -629,9 +649,9 @@ class Game {
       const q = this.projs[i];
       let det = stepProjectile(q, this.map, dt);
       if (!det && (q.k === 'rocket' || q.k === 'shell') && !q.remote) {
-        for (const c of cars) if (!c.sunk && c.id !== q.ownCar && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c)) { det = true; break; }
-        if (!det) for (const p of players) if (!p.dead && Math.hypot(p.x - q.x, p.y - q.y) < 1.2) { det = true; break; }
-        if (!det) for (const e of peds) if (e.st !== 2 && Math.hypot(e.x - q.x, e.y - q.y) < 1) { det = true; break; }
+        for (const c of cars) if (!c.sunk && c.id !== q.ownCar && Math.abs(c.x - q.x) < 5 && Math.abs(c.y - q.y) < 5 && circleVsCar(q.x, q.y, 0.4, c, c.lv) && ((c.lv | 0) === (q.lv | 0) || q.z0 < 2.2)) { det = true; break; }
+        if (!det) for (const p of players) if (!p.dead && ((p.lv | 0) === (q.lv | 0)) && Math.hypot(p.x - q.x, p.y - q.y) < 1.2) { det = true; break; }
+        if (!det) for (const e of peds) if (e.st !== 2 && ((e.lv | 0) === (q.lv | 0)) && Math.hypot(e.x - q.x, e.y - q.y) < 1) { det = true; break; }
       }
       if (det || q.life < -5) {
         this.projs.splice(i, 1);
@@ -853,29 +873,31 @@ class Game {
   _driveBy(c, T, cars, peds, players) {
     const me = this.me, w = WEAPONS[me.w];
     if (this.fireT > 0 || me.ammo[me.w] <= 0 || w.kind === 'melee') return;
-    const MIN = 0.4, MAX = Math.PI - 0.4, ok = rel => Math.abs(rel) > MIN && Math.abs(rel) < MAX;
     let a = null;
     if (!this.auto && this.time - this.mouse.t < 2.5) { const [wx, wy] = this.renderer.screenToWorld(this.mouse.x, this.mouse.y); a = Math.atan2(wy - c.y, wx - c.x); }
     else {
       let bd = w.range ? Math.min(w.range, 24) : 24;
-      const consider = (x, y) => {
-        const d = Math.hypot(x - c.x, y - c.y), aa = Math.atan2(y - c.y, x - c.x);
-        if (d < bd && d > 1.5 && ok(angDiff(c.a, aa)) && this.map.raycast(c.x, c.y, (x - c.x) / d, (y - c.y) / d, d) >= d - 0.6) { bd = d; a = aa; }
+      const consider = (o) => {
+        const d = Math.hypot(o.x - c.x, o.y - c.y), aa = Math.atan2(o.y - c.y, o.x - c.x);
+        if (d < bd && d > 1.5 && this._lvReach(o) && this._shotRay(c.x, c.y, (o.x - c.x) / d, (o.y - c.y) / d, d) >= d - 0.6) { bd = d; a = aa; }
       };
-      for (const p of players) if (!p.dead && !p.mate) consider(p.x, p.y);
-      if (a === null) for (const o of cars) if (o.siren && !o.wreck && o.id !== c.id) consider(o.x, o.y);
-      if (a === null) for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) consider(e.x, e.y);
+      for (const p of players) if (!p.dead && !p.mate) consider(p);
+      if (a === null) for (const o of cars) if (o.siren && !o.wreck && o.id !== c.id) consider(o);
+      if (a === null) for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) consider(e);
       if (a === null) a = c.a - Math.PI / 2;                        // out of the driver's (left) window
     }
-    let rel = angDiff(c.a, a);
-    if (Math.abs(rel) < MIN) rel = Math.sign(rel || -1) * MIN; else if (Math.abs(rel) > MAX) rel = Math.sign(rel) * MAX;
-    a = c.a + rel;
-    const sd = Math.sign(rel), na = c.a + sd * Math.PI / 2, fwd = Math.cos(rel) * T.len * 0.25;
-    const ox = c.x + Math.cos(na) * (T.wid / 2 + 0.25) + Math.cos(c.a) * fwd, oy = c.y + Math.sin(na) * (T.wid / 2 + 0.25) + Math.sin(c.a) * fwd;
+    // out through whichever window faces the target: windscreen, rear window or a side window
+    const rel = angDiff(c.a, a), lc = Math.cos(rel), ls = Math.sin(rel);
+    const tEdge = Math.min((T.len / 2) / Math.max(Math.abs(lc), 1e-3), (T.wid / 2) / Math.max(Math.abs(ls), 1e-3)) + 0.3;
+    const ox = c.x + Math.cos(a) * tEdge, oy = c.y + Math.sin(a) * tEdge;
+    const win = Math.abs(lc) * T.wid > Math.abs(ls) * T.len ? (lc > 0 ? 'f' : 'b') : (ls > 0 ? 'r' : 'l');
+    let gl = this.glass.get(c.id); if (!gl) this.glass.set(c.id, gl = new Set());
+    const smash = !gl.has(win);
+    if (smash) { gl.add(win); this.renderer.glass(ox - Math.cos(a) * 0.4, oy - Math.sin(a) * 0.4, a, c.vx || 0, c.vy || 0); this.audio.glass(1); }
     const sv = [me.x, me.y, me.a];
-    me.x = ox - Math.cos(a) * 0.5; me.y = oy - Math.sin(a) * 0.5; me.a = a; this._ownCar = c.id; this._ownVel = [c.vx || 0, c.vy || 0];
+    me.x = ox - Math.cos(a) * 0.5; me.y = oy - Math.sin(a) * 0.5; me.a = a; this._ownCar = c.id; this._ownVel = [c.vx || 0, c.vy || 0]; this._glassFlag = smash;
     this._fire(w, cars, peds, players);
-    [me.x, me.y, me.a] = sv; this._ownCar = null; this._ownVel = null;
+    [me.x, me.y, me.a] = sv; this._ownCar = null; this._ownVel = null; this._glassFlag = false;
     this.fireT = w.kind === 'flame' ? w.rate : w.rate * 1.15;
     me.ammo[me.w]--;
   }

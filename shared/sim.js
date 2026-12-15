@@ -218,6 +218,7 @@ export class World {
         const shots = (Array.isArray(msg.shots) ? msg.shots : [[msg.a, msg.d || 30]]).slice(0, 8).map(s => [r2(+s[0] || 0), r2(clamp(+s[1] || 0, 0, 60))]);
         const ev = { k: 'shot', x: r2(msg.x), y: r2(msg.y), w: wi, s: shots, by: pid };
         if (msg.tx !== undefined) { ev.tx = r2(msg.tx); ev.ty = r2(msg.ty); }
+        if (msg.gw) ev.gw = 1;
         this.event(ev);
         if (w.kind !== 'melee') this._panic(msg.x, msg.y, 30);
         const hits = (Array.isArray(msg.hits) ? msg.hits : msg.hit ? [msg.hit] : []).slice(0, 10);
@@ -889,6 +890,10 @@ export class World {
     const ca = Math.cos(c.a), sa = Math.sin(c.a);
     const vf = c.vx * ca + c.vy * sa;
     ai.panic = Math.max(0, ai.panic - dt);
+    // deadlock breaker: standing still for 7 s with somewhere to go means everyone is waiting for
+    // everyone else; this car stops yielding for a moment and squeezes through
+    ai.stillT = Math.hypot(c.vx, c.vy) < 0.5 && !c.parked ? (ai.stillT || 0) + dt : 0;
+    if (ai.stillT > 7) { ai.ignore = 2.5; ai.xwait = 7; ai.stillT = 0; }
     ai.honk = Math.max(0, ai.honk - dt);
 
     // ---- chase mode (police)
@@ -957,7 +962,7 @@ export class World {
       // speed by road size, then brake ahead of corners: each upcoming bend allows sqrt(a·R), and we
       // must be able to slow to it in the distance left (5 m/s²)
       const w = (g.adj[ai.u].find(e => e[0] === ai.v) || [0, 7])[1];
-      desired = w >= 11 ? 17 : w >= 9 ? 15 : 11.5;
+      desired = w >= 15 ? 27 : w >= 13 ? 21 : w >= 11 ? 17 : w >= 9 ? 15 : 11.5;
       if (c.t === CAR.bus) desired = Math.min(desired, 10);
       if (T.maxSpeed < desired) desired = T.maxSpeed * 0.9;
       const toV = (1 - clamp(t, 0, 1)) * L;

@@ -88,7 +88,8 @@ hosted anywhere.
   86 real bridges in the OpenStreetMap data are raised decks with ramps, piers, railings and lamps:
   the E18 runs under the Emausmotet and Rocklundamotet bridges, Strandbron and the footbridges cross
   Svartån, and Mälarbanan crosses on its own bridges. Cars, pedestrians and players drive or walk
-  over them or pass underneath; things on different levels never collide. Multi-level
+  over them or pass underneath; things on different levels never collide, and shots fired on a
+  bridge hit what's on the bridge, not the traffic underneath. Multi-level
   interchanges (Emausmotet, Skallbergsmotet, Korsängsmotet, the Kungsängsgatan ramps) have their
   heights solved as one network: slip roads climb at a steady 16 % grade from the ground roads
   they leave, flatten into level plateaus where ramps meet the ring, and you can drive every
@@ -126,9 +127,10 @@ in the city (a new place every game): it
 - **Where am I**: the part of town you're in (Centrum, Östermalm, Viksäng, Kopparlunden… 35
   stadsdelar from Overture's neighbourhood data, plus the named squares) stays on screen with the
   street name under it, and a big title card comes up when you cross into a new district.
-- **Drive-bys**: in a car without a weapon of its own, shooting leans out of the window with the
-  gun in your hands. The mouse aims (out of either side window, never through the windscreen);
-  with the keyboard it locks onto the nearest rival, police car or pedestrian off to the side.
+- **Drive-bys**: in a car without a weapon of its own, shooting fires the gun in your hands out
+  of whichever window faces the target: either side window, the windscreen or the rear window.
+  The first shot through each window blows the glass out in a shower of shards. The mouse aims;
+  with the keyboard it locks onto the nearest rival, police car or pedestrian.
   Rockets, grenades and the flamethrower (a 15 m jet of fire) work too; mind the blast.
 - **Sound**: original chiptune music plays in the background (three tunes plus a faster chase
   theme that kicks in at two wanted stars); **N** turns it on or off. Engines are kept quiet in
@@ -163,7 +165,8 @@ in the city (a new place every game): it
   a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
   shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are
   quick: a Saab 900 Turbo tops out around 250 km/h.
-- **Traffic AI**: every car drives somewhere: it picks a destination 250–900 m away and takes the
+- **Traffic AI**: the E18 has traffic too, at motorway speed (about 100 km/h), turning round where
+  the motorway leaves the map. Every car drives somewhere: it picks a destination 250–900 m away and takes the
   quickest route (main roads count as faster), then picks the next one, so traffic flows along
   real routes instead of wandering. Drivers read the road ahead and slow to a safe speed for each
   bend in time, keep a gap that grows with speed, take turns through junctions (first come, first

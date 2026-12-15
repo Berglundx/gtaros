@@ -425,11 +425,33 @@ def build_graph(segs_, classes, want_oneway):
         ow = oneway(s) if want_oneway else 0
         cs = list(s['geom'].coords)
         w = ROADW[s['class']]
-        ids = [nid(p) for p in cs]
+        # stay on the map: roads that run off the edge are cut there
+        inside = [6 < p[0] < WIDTH_M - 6 and 6 < p[1] < HEIGHT_M - 6 for p in cs]
+        if not any(inside): continue
+        ids = [nid(p) if ok else -1 for p, ok in zip(cs, inside)]
         for a, b in zip(ids, ids[1:]):
+            if a < 0 or b < 0: continue
             if a == b: continue
             if ow >= 0: adj[a][b] = w
             if ow <= 0: adj[b][a] = w
+    # one-way carriageways (the E18) that run off the map: turn round at the edge onto the
+    # opposite carriageway instead of dead-ending
+    if want_oneway:
+        indeg = [0] * len(nodes)
+        for nb in adj:
+            for b in nb: indeg[b] += 1
+        sinks = [i for i in range(len(nodes)) if not adj[i] and indeg[i]]
+        edge = lambda p: p[0] < 40 or p[1] < 40 or p[0] > WIDTH_M - 40 or p[1] > HEIGHT_M - 40
+        srcs = [i for i in range(len(nodes)) if adj[i] and not indeg[i]]
+        uturns = 0
+        for a_ in sinks:
+            ax, ay = nodes[a_]; best_, bd_ = None, (120.0 if edge(nodes[a_]) else 45.0)
+            for b_ in srcs:
+                d_ = math.hypot(nodes[b_][0] - ax, nodes[b_][1] - ay)
+                if 4 < d_ < bd_ and (edge(nodes[a_]) == edge(nodes[b_])): bd_, best_ = d_, b_
+            if best_ is not None: adj[a_][best_] = 7; uturns += 1
+        print('edge u-turns', uturns)
+        if os.environ.get('DBG_TW'): print('SINKS', [nodes[i] for i in sinks if nodes[i][0] > 4500]); print('SRCS', [nodes[i] for i in srcs if nodes[i][0] > 4500])
     # one-way data can create pockets you can enter but never leave: make roads outside the
     # largest strongly connected component two-way
     if want_oneway:
@@ -461,6 +483,7 @@ def build_graph(segs_, classes, want_oneway):
             for b_, w_ in list(adj[a_].items()):
                 if (comp[a_] != big or comp[b_] != big) and a_ not in adj[b_]:
                     adj[b_][a_] = w_; fixed += 1
+                    if os.environ.get('DBG_TW') and w_ >= 15: print('TW', nodes[a_], nodes[b_])
         print('two-way fixes', fixed)
     # keep largest weakly connected component
     und = collections.defaultdict(set)
@@ -480,7 +503,7 @@ def build_graph(segs_, classes, want_oneway):
     A = [[[remap[b], w] for b, w in adj[o].items() if b in remap] for o in keep]
     return {'nodes': [v for n in N for v in n], 'adj': A}
 
-car_graph = build_graph(all_roads, CAR - {'service', 'motorway'}, True)
+car_graph = build_graph(all_roads, CAR - {'service'}, True)
 ped_graph = build_graph(all_roads, set(ROADW) - {'motorway', 'service', 'steps'}, False)
 print('car graph', len(car_graph['adj']), 'ped graph', len(ped_graph['adj']))
 

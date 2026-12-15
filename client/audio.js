@@ -99,6 +99,19 @@ export class Audio {
     out.connect(this.master); o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
     this._noiseBurst(dur * 0.6, 2600, 0.03 * vol, 'bandpass', 1.5); // breath
   }
+  // Shattering glass: a crack, a hiss of shards and a few bright tinkles as they land.
+  glass(vol = 1) {
+    if (!this.ctx || vol < 0.03) return;
+    this._noiseBurst(0.05, 3000, 0.5 * vol, 'highpass');
+    this._noiseBurst(0.35, 6500, 0.22 * vol, 'highpass');
+    const c = this.ctx;
+    for (let i = 0; i < 7; i++) {
+      const t = c.currentTime + 0.03 + Math.random() * 0.35, f = 2800 + Math.random() * 4200;
+      const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.06 * vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12 + Math.random() * 0.15);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.3);
+    }
+  }
   splat(vol = 1) { this._noiseBurst(0.15, 500, 0.5 * vol); }
   splash(vol = 1) { this._noiseBurst(0.6, 800, 0.4 * vol, 'bandpass'); }
   door(vol = 1) { this._noiseBurst(0.08, 300, 0.4 * vol, 'bandpass', 3); }
