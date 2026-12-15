@@ -9,7 +9,7 @@ import { Autopilot } from './autopilot.js';
 import { WEAPONS, W, PICK_HEALTH, PICK_ARMOR, PICKUP_COLORS, PICKUP_NAMES, startAmmo, makeProjectile, stepProjectile } from '../shared/weapons.js';
 import { drawGlyph } from './sprites.js';
 import { TEAM_NAMES } from '../shared/sim.js';
-import { PROP, PROP_INFO } from '../shared/props.js';
+import { PROP, PROP_INFO, fenceBlock } from '../shared/props.js';
 import { CAR_WEAPONS, SHOP_COLORS, SHOP_LABEL } from '../shared/shops.js';
 
 const $ = id => document.getElementById(id);
@@ -502,6 +502,7 @@ class Game {
     let my = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
     const ap = this.auto ? this.pilot.walk(dt, cars, peds, players) : null;
     if (ap) { mx = ap.mx; my = ap.my; }
+    const fx0 = me.x, fy0 = me.y; // for fence collision below
     if (me.kvx || me.kvy) { // thrown by a car
       moveWalker(me, me.kvx * dt, me.kvy * dt, map); const fk = Math.max(0, 1 - dt * 5); me.kvx *= fk; me.kvy *= fk;
       if (Math.hypot(me.kvx, me.kvy) < 0.3) me.kvx = me.kvy = 0;
@@ -536,6 +537,8 @@ class Game {
         this._damage((sp - 3) * 6, by);
       } else moveWalker(me, h[0] * h[2], h[1] * h[2], map);
     }
+    // wooden fences block you on foot (a car smashes straight through them)
+    if (fenceBlock(map, me, fx0, fy0, this.knocked) && map.solid(me.x, me.y)) { me.x = fx0; me.y = fy0; }
 
     // shooting
     this.fireT -= dt;

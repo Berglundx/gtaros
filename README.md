@@ -169,11 +169,13 @@ in the city (a new place every game): it
   glass tower with a neon crown), Stadshuset with its tower, Skatteskrapan, Västerås slott,
   Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
   and floodlighting at night. Building parts (towers) come from Overture.
-- **Dynamic streets**: 5,600 lamp posts, 2,300 trash cans, 870 benches, 1,600 wooden picket-fence
-  panels along gardens, parks and fields, recycling stations (three big containers that spill
+- **Dynamic streets**: 5,600 lamp posts, 2,300 trash cans, 870 benches, 6,000 wooden picket-fence
+  panels in long runs (often 30–80 m) that follow streets and paths round gentle bends past
+  gardens, parks and fields, with gaps at driveways and crossing paths. On foot a fence stops you
+  (you slide along it to the end or a gap); in a car you smash straight through, recycling stations (three big containers that spill
   litter when you ram them), roadworks with a striped barrier and a line of cones along the kerb,
   and yellow postboxes that burst into letters. Hit them hard enough and they fly; fence panels
-  splinter into loose planks. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
+  splinter into loose planks, and a smashed panel no longer blocks anyone. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
   you plough through them with barely a scratch (a lamp post at full speed costs about 1–2 % of a car's health) or a slowdown; flattened
   props respawn when nobody is around.
 - **Car damage**: cars never flip or roll over; crashes and blasts shove and spin them instead. Any
