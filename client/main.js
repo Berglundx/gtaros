@@ -853,7 +853,9 @@ class Game {
     if (this.hit('KeyE', 'Enter') || (ap && ap.exit)) this._leaveCar(true);
   }
 
+  // Cars no longer flip or roll over (by request); crashes and blasts still shove and damage them.
   _flip(c, strength = 0.5) {
+    return;
     if (c.rollV || c.up || c.sunk || CAR_TYPES[c.t].noFlip) return;
     c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || Math.random() < 0.45) ? Math.PI : Math.PI * 2; c.roll = 0;
     this.toast('ROLLOVER!', 1.2);

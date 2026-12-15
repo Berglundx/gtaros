@@ -97,7 +97,9 @@ hosted anywhere.
   map (large ones get a passage cut through instead), so no street dead-ends in a wall.
 - **Pseudo-3D pixel art**: buildings are extruded with perspective like the classic top-down
   games, with windows per floor, textured roofs, neon signs and sun shadows. Ground textures are
-  generated pixel by pixel from the map.
+  generated pixel by pixel from the map, styled after how Västerås looks from the air: patchy
+  lawns with tufts, mown park stripes, forest floor with leaf litter, cracked and patched asphalt,
+  bevelled pavement slabs, cobbled squares, rippled dark-green river and lake water.
 - **Lighting & glow**: a Västerås midsummer day/night cycle (sun up ~03:45 to ~22:00, short bright nights) with a lightmap
   for 9,000 street lamps, tail and brake lights, police lightbars, fire and explosions. Headlights
   are raycast through the city: the beams light the street up to 45 m ahead, stop at buildings
@@ -159,8 +161,8 @@ in the city (a new place every game): it
   they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
   you plough through them with barely a dent or a slowdown; flattened
   props respawn when nobody is around.
-- **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or (rarely) clipping a
-  lamp post flat out. A car that lands on its roof catches fire, and any car that takes too much damage
+- **Car damage**: cars never flip or roll over; crashes and blasts shove and spin them instead. Any
+  car that takes too much damage
   catches fire and burns for 7–10 seconds before it explodes (time to bail out), which can set off
   a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
   shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are

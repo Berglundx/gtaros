@@ -398,7 +398,9 @@ export class World {
   }
 
   // Roll a car over: lands upright after a full roll, or on its roof (then it burns and blows up).
+  // Cars no longer flip or roll over; crashes and blasts still push and damage them.
   _flipCar(c, strength = 0.5) {
+    return;
     if (c.rollV || c.wreck || c.sunk || typeof c.drv === 'number' || CAR_TYPES[c.t].noFlip) return;
     c.rollV = 10 + strength * 6; c.rollTo = (strength > 0.75 || this.R() < 0.55) ? Math.PI : Math.PI * 2; c.roll = c.roll || 0;
     c.parked = false;

@@ -128,36 +128,86 @@ export class Renderer {
         const n = ihash(wx, wy);
         let r, gg, b, snowK = 1, wetK = 0;
         switch (mat) {
-          case MAT.GRASS: { const v = (n - 0.5) * 14; r = 66 + v; gg = 100 + v; b = 52 + v * 0.5; if (n > 0.93) { r = 84; gg = 124; b = 62; } else if (n < 0.06) { r = 50; gg = 80; b = 42; } break; }
-          case MAT.PARK: { const v = (n - 0.5) * 12; r = 58 + v; gg = 114 + v; b = 58 + v * 0.5; if (n > 0.992 && snow < 0.3) { r = 230; gg = n > 0.996 ? 90 : 210; b = 120; } break; }
-          case MAT.FOREST: { const v = (n - 0.5) * 16; r = 36 + v; gg = 70 + v; b = 42 + v * 0.4; break; }
-          case MAT.PITCH: { const s = ((wy / 12) | 0) % 2; r = s ? 70 : 62; gg = s ? 132 : 120; b = s ? 62 : 56; if ((wx % 64 === 0) || (wy % 96 === 0)) { r = gg = b = 230; } break; }
-          case MAT.ROAD: { const v = (n - 0.5) * 9; r = 64 + v; gg = 65 + v; b = 70 + v; if (n < 0.012) { r -= 14; gg -= 14; b -= 14; } snowK = 0.5; wetK = 1; break; }
-          case MAT.MARK: r = 226; gg = 222; b = 200; snowK = 0.5; wetK = 0.6; break;
-          case MAT.CROSSING: r = 232; gg = 232; b = 226; snowK = 0.5; wetK = 0.6; break;
-          case MAT.CURB: r = 158; gg = 158; b = 154; snowK = 0.8; wetK = 0.7; break;
+          case MAT.GRASS: {
+            // meadow: broad lush/dry patches, finer clumps, blade tufts and clover specks
+            const pa = vnoise(wx / 44, wy / 44), pb = vnoise(wx / 11, wy / 11), v = (n - 0.5) * 12 + (pb - 0.5) * 14;
+            r = 58 + pa * 34 + v; gg = 98 + pa * 14 + v; b = 46 + pa * 10 + v * 0.5;
+            if (n > 0.9) { const t = ihash(wx, wy + 1); if (t > 0.5) { r *= 0.72; gg *= 0.8; b *= 0.72; } else { r += 14; gg += 20; b += 6; } }
+            else if (n < 0.004 && pb > 0.6) { r = 150; gg = 164; b = 96; }
+            break;
+          }
+          case MAT.PARK: {
+            // mown lawn: soft 2 m stripes, a little patchiness, flowers
+            const st = ((((wx + wy * 0.25) / 8) | 0) & 1) ? 7 : -5, pa = vnoise(wx / 36, wy / 36), v = (n - 0.5) * 10 + (pa - 0.5) * 16;
+            r = 56 + v + st * 0.4; gg = 116 + v + st; b = 56 + v * 0.5;
+            if (n > 0.992 && snow < 0.3) { r = 230; gg = n > 0.996 ? 90 : 210; b = 120; }
+            else if (n > 0.94) { r *= 0.8; gg *= 0.86; b *= 0.8; }
+            break;
+          }
+          case MAT.FOREST: {
+            // forest floor: dark needle beds, moss, leaf litter, ferns and the odd stone
+            const pa = vnoise(wx / 18, wy / 18), pb = vnoise(wx / 6 + 50, wy / 6), v = (n - 0.5) * 18;
+            r = 32 + v + pa * 14; gg = 62 + v + pa * 18 - pb * 6; b = 38 + v * 0.4;
+            if (pb > 0.68) { r += 34; gg += 10; b -= 6; }        // brown leaf litter
+            else if (pa < 0.3) { r -= 8; gg -= 10; b -= 6; }      // deep shade
+            if (n > 0.965) { r = 70 + v; gg = 116 + v; b = 50; }   // fern / moss tip
+            else if (n < 0.006) { r = gg = 118; b = 112; }          // stone
+            break;
+          }
+          case MAT.PITCH: { const s = ((wy / 12) | 0) % 2; r = s ? 70 : 62; gg = s ? 132 : 120; b = s ? 62 : 56; r += (n - 0.5) * 6; gg += (n - 0.5) * 8; if ((wx % 64 === 0) || (wy % 96 === 0)) { r = gg = b = 230; } break; }
+          case MAT.ROAD: {
+            // asphalt: aggregate speckle, worn/new patches, repair squares, cracks and oil
+            const pa = vnoise(wx / 30, wy / 30), v = (n - 0.5) * 10 + (pa - 0.5) * 10;
+            r = 62 + v; gg = 63 + v; b = 68 + v;
+            if (n > 0.95) { r += 16; gg += 16; b += 14; } else if (n < 0.04) { r -= 10; gg -= 10; b -= 8; }
+            const pc = ihash((wx / 22) | 0, (wy / 14) | 0);
+            if (pc < 0.05) { r -= 12; gg -= 12; b -= 10; }        // fresh repair patch
+            const cr = vnoise(wx / 26 + 300, wy / 26), cr2 = vnoise(wx / 13, wy / 13 + 300);
+            if (Math.abs(cr - 0.5) < 0.012 && pa > 0.5 || Math.abs(cr2 - 0.5) < 0.01 && pa > 0.72) { r -= 22; gg -= 22; b -= 20; }
+            if (ihash((wx / 10) | 0, ((wy / 10) | 0) + 77) < 0.012 && vnoise(wx / 3, wy / 3) > 0.45) { r -= 16; gg -= 16; b -= 12; }
+            snowK = 0.5; wetK = 1; break;
+          }
+          case MAT.MARK: r = 220 + n * 12; gg = 216 + n * 12; b = 196 + n * 10; if (n < 0.08) { r -= 40; gg -= 40; b -= 40; } snowK = 0.5; wetK = 0.6; break;
+          case MAT.CROSSING: r = 228 + n * 8; gg = 228 + n * 8; b = 222 + n * 8; if (n < 0.06) { r -= 36; gg -= 36; b -= 36; } snowK = 0.5; wetK = 0.6; break;
+          case MAT.CURB: r = 150 + n * 16; gg = 150 + n * 16; b = 146 + n * 14; snowK = 0.8; wetK = 0.7; break;
           case MAT.SIDEWALK: {
-            if (wx % 8 === 0 || wy % 8 === 0) { r = 126; gg = 124; b = 120; } else { const v = (n - 0.5) * 8 + (ihash(wx >> 3, wy >> 3) - 0.5) * 10; r = 160 + v; gg = 158 + v; b = 152 + v; }
+            // 2 m concrete slabs: joints, bevel highlight, per-slab tone, the odd cracked slab
+            const lx = wx & 7, ly = wy & 7, sh = ihash(wx >> 3, wy >> 3);
+            if (lx === 0 || ly === 0) { r = 118; gg = 116; b = 112; }
+            else {
+              const v = (n - 0.5) * 8 + (sh - 0.5) * 12; r = 160 + v; gg = 158 + v; b = 152 + v;
+              if (lx === 1 || ly === 1) { r += 8; gg += 8; b += 8; } else if (lx === 7 || ly === 7) { r -= 8; gg -= 8; b -= 8; }
+              if (sh > 0.93 && (lx === ly || lx + ly === 8)) { r -= 34; gg -= 34; b -= 32; }
+              if (n < 0.01) { r -= 26; gg -= 26; b -= 24; }
+            }
             snowK = 0.85; wetK = 0.8; break;
           }
           case MAT.PLAZA: {
-            const row = (wy / 3) | 0, off = (row % 2) * 2;
-            if (wy % 3 === 0 || (wx + off) % 4 === 0) { r = 104; gg = 96; b = 90; }
-            else { const bh = ihash((wx + off) >> 2, row); r = 150 + bh * 28; gg = 138 + bh * 22; b = 124 + bh * 18; }
+            // cobbles: offset rounded setts with bright tops
+            const row = (wy / 3) | 0, off = (row % 2) * 2, lx = (wx + off) & 3, ly = wy % 3;
+            if (ly === 0 || lx === 0) { r = 92; gg = 86; b = 82; }
+            else {
+              const bh = ihash((wx + off) >> 2, row); r = 146 + bh * 30; gg = 134 + bh * 24; b = 122 + bh * 20;
+              if (ly === 1 && lx === 1) { r += 16; gg += 14; b += 12; } else if (ly === 2 && lx === 3) { r -= 14; gg -= 14; b -= 12; }
+            }
             snowK = 0.85; wetK = 0.8; break;
           }
-          case MAT.PAVING: { if (wx % 6 === 0 || wy % 6 === 0) { r = 118; gg = 118; b = 116; } else { const v = (ihash(wx / 6 | 0, wy / 6 | 0) - 0.5) * 16; r = 152 + v; gg = 150 + v; b = 146 + v; } snowK = 0.85; wetK = 0.8; break; }
-          case MAT.FOOTWAY: { const v = (n - 0.5) * 24; r = 170 + v; gg = 157 + v; b = 128 + v; snowK = 0.9; break; }
-          case MAT.CYCLEWAY: { const v = (n - 0.5) * 8; r = 104 + v; gg = 84 + v; b = 86 + v; snowK = 0.75; wetK = 1; break; }
+          case MAT.PAVING: { const lx = wx % 6, ly = wy % 6; if (lx === 0 || ly === 0) { r = 112; gg = 112; b = 110; } else { const v = (ihash(wx / 6 | 0, wy / 6 | 0) - 0.5) * 16 + (n - 0.5) * 6; r = 152 + v; gg = 150 + v; b = 146 + v; if (lx === 1 || ly === 1) { r += 7; gg += 7; b += 7; } } snowK = 0.85; wetK = 0.8; break; }
+          case MAT.FOOTWAY: { const v = (n - 0.5) * 24 + (vnoise(wx / 10, wy / 10) - 0.5) * 16; r = 170 + v; gg = 157 + v; b = 128 + v; if (n > 0.96) { r -= 40; gg -= 40; b -= 36; } snowK = 0.9; break; }
+          case MAT.CYCLEWAY: { const v = (n - 0.5) * 10 + (vnoise(wx / 24, wy / 24) - 0.5) * 8; r = 108 + v; gg = 82 + v; b = 84 + v; if (n > 0.96) { r += 14; gg += 12; b += 12; } snowK = 0.75; wetK = 1; break; }
           case MAT.WATER: {
-            const v = (n - 0.5) * 6; r = 30 + v; gg = 66 + v; b = 112 + v;
-            if ((wx * 3 + (wy >> 2) * 7) % 37 === 0) { r += 30; gg += 34; b += 40; }
+            // dark green-blue lake/river water: depth tint, soft wind ripples, rare glints
+            const pa = vnoise(wx / 50, wy / 50), v = (n - 0.5) * 4 + (pa - 0.5) * 12;
+            r = 30 + v; gg = 62 + v; b = 92 + v;
+            const w = Math.sin(wx * 0.17 + wy * 0.06 + vnoise(wx / 18, wy / 18) * 8);
+            if (w > 0.94 && ((wy >> 1) & 1) && n > 0.3) { r += 12; gg += 16; b += 18; } else if (w < -0.9) { r -= 4; gg -= 4; b -= 3; }
+            if (n > 0.9985) { r = 140; gg = 170; b = 190; }
             snowK = 0; break;
           }
           case MAT.BUILDING: r = 44; gg = 42; b = 46; snowK = 0; break;
           case MAT.RAIL: { const v = (n - 0.5) * 30; r = 100 + v; gg = 90 + v; b = 80 + v; snowK = 0.7; break; }
-          case MAT.DIRT: { const v = (n - 0.5) * 20; r = 122 + v; gg = 96 + v; b = 68 + v; break; }
-          case MAT.SAND: { const v = (n - 0.5) * 16; r = 212 + v; gg = 192 + v; b = 142 + v; break; }
+          case MAT.DIRT: { const v = (n - 0.5) * 20 + (vnoise(wx / 14, wy / 14) - 0.5) * 22; r = 122 + v; gg = 96 + v; b = 68 + v; if (n > 0.97) { r = 150; gg = 142; b = 128; } else if (n < 0.03) { r -= 26; gg -= 24; b -= 18; } break; }
+          case MAT.SAND: { const v = (n - 0.5) * 12, rip = Math.sin(wx * 0.5 + vnoise(wx / 20, wy / 20) * 8 + wy * 0.12) > 0.75 ? -12 : 0; r = 212 + v + rip; gg = 192 + v + rip; b = 142 + v + rip * 0.6; break; }
           default: r = 255; gg = 0; b = 255;
         }
         // contact shadow at building walls, outlines between materials
@@ -954,6 +1004,7 @@ export class Renderer {
     const variant = (t[0] * 7 + t[1] * 13 | 0) % 6;
     const sp = treeSprite(variant, o.snow);
     const s = 22 * k * (S / PPM) * (0.85 + (variant % 3) * 0.12);
+    if (!(k > 0) || s < 1) return;
     ctx.drawImage(sp, Math.round(X - s / 2), Math.round(Y - s / 2), Math.round(s), Math.round(s));
     if (o.ambK[0] < 0.97 || o.ambK[2] < 0.97) { // darken with ambient
       ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${o.ambK[0] * 255 | 0},${o.ambK[1] * 255 | 0},${o.ambK[2] * 255 | 0})`;
@@ -984,7 +1035,7 @@ export class Renderer {
       const hh = hash2(b.i, 77);
       b._fac = b.fc ? hx(b.fc) : FACADES[(hh * FACADES.length) | 0];
       if ((b.rf === 'gable' || b.rf === 'hip') && b.r.length === 1) b._ridge = ridgeOf(b.r[0]);
-      b._roof = hx(b.c);
+      b._roof = hx(b.c); if (Math.max(...b._roof) < 56) b._roof = b._roof.map(v => v * 0.4 + 40); // lift near-black roofs
       b._neon = (!b.fc && hash2(b.i, 5) < 0.14 && b.h > 7 && b.h < 40) ? (hash2(b.i, 9) * NEON.length) | 0 : undefined;
       b._sign = [];
       for (const ring of b.r) { let s = 0; for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; s += ring[i] * ring[j + 1] - ring[j] * ring[i + 1]; } b._sign.push(s > 0 ? 1 : -1); }
