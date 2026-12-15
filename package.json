@@ -6,7 +6,7 @@
   "description": "Top-down multiplayer car game set in V\u00e4ster\u00e5s centrum (map data \u00a9 OpenStreetMap contributors / Overture Maps)",
   "scripts": {
     "start": "node server/server.js",
-    "build-map": "python3 tools/fetch_overture.py data-raw && python3 tools/fetch_dem.py data-raw && python3 tools/build_map.py data-raw data && python3 tools/landmarks.py data-raw data"
+    "build-map": "python3 tools/fetch_overture.py data-raw && python3 tools/fetch_dem.py data-raw && python3 tools/build_map.py data-raw data && python3 tools/landmarks.py data-raw data && node tools/reach.mjs data"
   },
   "dependencies": {
     "ws": "^8.18.0"

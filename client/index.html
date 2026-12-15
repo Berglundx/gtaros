@@ -6,7 +6,7 @@
 <title>GTAros — Västerås</title>
 <meta name="claude:search" content="A top-down pixel-art car game set in a real map of Västerås city centre, Sweden, in the style of classic overhead crime and driving games. You run the streets, steal cars, outrun the police and explore roads and buildings built from OpenStreetMap data. Friends can host and join multiplayer games, free-for-all or in red and blue teams, with or without cops. It has glowing summer-dusk lighting and neon.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
   :root { --pink: #ff4fd8; --cyan: #41e2ff; --yellow: #ffe14a; }
   * { box-sizing: border-box; }
@@ -125,9 +125,92 @@
   @media (max-width: 700px) { #money { font-size: 15px; } #wanted { top: 40px; font-size: 16px; } #hp { width: 110px; } #minimap { width: 130px; height: 130px; }
     #help, #hint { display: none !important; } #armor { width: 110px; } #weapon { top: 70px; } #wicon { width: 32px; height: 32px; } #wname { font-size: 7px; } #wammo { font-size: 12px; }
     #frags { top: 112px; font-size: 8px; } #feed { top: 84px; font-size: 7px; } #autobtn { top: auto; bottom: 16px; left: 16px; transform: none; } #autobadge { display: none !important; } #carhud { bottom: 76px; } }
+  /* ---- loading screen (inline, no external files: shows on the very first frame) */
+  #loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: radial-gradient(ellipse at 50% 40%, #1f1442 0%, #0b0818 60%, #05060a 100%); transition: opacity .6s ease; }
+  #loader.out { opacity: 0; pointer-events: none; }
+  #loader .logo { font-size: clamp(38px, 9vw, 92px); letter-spacing: 6px; color: #fff; font-weight: bold;
+    text-shadow: 0 0 6px #ff4fd8, 0 0 18px #ff4fd8, 0 0 42px #b43bff; animation: lflick 3.2s infinite; }
+  #loader .sub { font-size: clamp(8px, 1.4vw, 12px); color: #41e2ff; text-shadow: 0 0 10px #41e2ff; letter-spacing: 3px; text-align: center; }
+  #loader canvas { width: min(640px, 92vw); aspect-ratio: 16 / 5; image-rendering: pixelated; border: 2px solid #3a2c72; box-shadow: 0 0 24px rgba(255,79,216,.25); }
+  #loader .bar { width: min(520px, 80vw); height: 18px; border: 2px solid #4b3c86; background: #0d0b1a; padding: 3px; }
+  #loader .fill { height: 100%; width: 0%; background: repeating-linear-gradient(90deg, #ff4fd8 0 10px, #c33fe0 10px 12px); box-shadow: 0 0 12px #ff4fd8; transition: width .25s linear; }
+  #loader .msg { font-size: clamp(8px, 1.3vw, 11px); color: #cfc8ff; min-height: 14px; text-align: center; padding: 0 12px; }
+  #loader .pct { color: #ffe14a; }
+  #loader.err .fill { background: #ff3a3a; box-shadow: 0 0 12px #ff3a3a; }
+  @keyframes lflick { 0%, 100% { opacity: 1; } 47% { opacity: 1; } 48% { opacity: .55; } 49% { opacity: 1; } 51% { opacity: .7; } 52% { opacity: 1; } }
 </style>
 </head>
 <body>
+<div id="loader">
+  <div class="logo">GTAros</div>
+  <div class="sub">VÄSTERÅS · TOP-DOWN MAYHEM</div>
+  <canvas id="lcv" width="256" height="80"></canvas>
+  <div class="bar"><div class="fill" id="lfill"></div></div>
+  <div class="msg"><span id="lmsg">Starting the engine…</span> <span class="pct" id="lpct"></span></div>
+</div>
+<script>
+// Loading screen: a pixel car chased down a looping street by a police car while the map loads.
+(() => {
+  const cv = document.getElementById('lcv'), g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  const tips = ['Downloading Västerås…', 'Paving Kopparbergsvägen…', 'Filling Svartån with water…', 'Painting zebra crossings…',
+    'Parking Volvo 240s…', 'Switching on the street lamps…', 'Waking up the police…', 'Planting trees in Vasaparken…'];
+  let prog = 0, shown = 0, stage = 'download', tipI = 0, tipT = 0, dead = false, t0 = performance.now();
+  const marks = [];
+  const car = (x, y, a, body, roof, police, t) => {
+    g.save(); g.translate(Math.round(x), Math.round(y)); g.rotate(a);
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(-9, -4, 20, 10);
+    g.fillStyle = body; g.fillRect(-10, -5, 20, 10);
+    g.fillStyle = '#1c2a3a'; g.fillRect(3, -4, 3, 8); g.fillRect(-7, -4, 2, 8);
+    g.fillStyle = roof; g.fillRect(-5, -4, 8, 8);
+    g.fillStyle = '#fff8d0'; g.fillRect(9, -4, 1, 2); g.fillRect(9, 2, 1, 2);
+    g.fillStyle = '#c01818'; g.fillRect(-10, -4, 1, 2); g.fillRect(-10, 2, 1, 2);
+    if (police) { const on = (t * 8 | 0) % 2; g.fillStyle = on ? '#2a5cff' : '#ff2a2a'; g.fillRect(-2, -4, 2, 4); g.fillStyle = on ? '#ff2a2a' : '#2a5cff'; g.fillRect(-2, 0, 2, 4); }
+    g.restore();
+  };
+  function frame(now) {
+    if (dead) return;
+    const t = (now - t0) / 1000, scroll = t * 70;
+    // ground: grass verges, pavements, asphalt, dashed centre line, trees and lamps scrolling past
+    g.fillStyle = '#2f5a2c'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#8f8c86'; g.fillRect(0, 14, W, 52);
+    g.fillStyle = '#3e3f45'; g.fillRect(0, 20, W, 40);
+    for (let x = -((scroll) % 16); x < W; x += 16) { g.fillStyle = '#7d7a74'; g.fillRect(x, 14, 1, 6); g.fillRect(x, 60, 1, 6); }
+    for (let x = -((scroll) % 24); x < W; x += 24) { g.fillStyle = '#e8e2c8'; g.fillRect(x, 39, 12, 2); }
+    for (let x = -((scroll * 1.0) % 64); x < W; x += 64) {
+      g.fillStyle = '#1d3d1d'; g.fillRect(x + 6, 2, 9, 9); g.fillStyle = '#2c6a2a'; g.fillRect(x + 7, 2, 6, 6);
+      g.fillStyle = '#1d3d1d'; g.fillRect(x + 38, 69, 9, 9); g.fillStyle = '#2c6a2a'; g.fillRect(x + 39, 69, 6, 6);
+      g.fillStyle = '#ffd28a'; g.fillRect(x + 28, 15, 2, 2); g.fillRect(x + 58, 63, 2, 2);
+    }
+    // tyre marks left by the weaving car
+    const px = W * 0.62 + Math.sin(t * 0.9) * 18, py = 40 + Math.sin(t * 2.3) * 11, pa = Math.cos(t * 2.3) * 0.45;
+    marks.push([px + scroll, py]); while (marks.length > 90) marks.shift();
+    g.fillStyle = 'rgba(15,15,18,.55)';
+    for (const [mx, my] of marks) { const x = mx - scroll - 9; if (x > -2) { g.fillRect(x, my - 4, 2, 1); g.fillRect(x, my + 3, 2, 1); } }
+    const cx = px - 46 - Math.sin(t * 1.3) * 10, cy = 40 + Math.sin(t * 2.3 - 0.9) * 10, ca = Math.cos(t * 2.3 - 0.9) * 0.4;
+    car(cx, cy, ca, '#f2f2f6', '#2a4fb8', true, t);
+    car(px, py, pa, '#ff4fd8', '#c33fe0', false, t);
+    // smooth the bar towards the real progress
+    shown += (prog - shown) * 0.12;
+    document.getElementById('lfill').style.width = (shown * 100).toFixed(1) + '%';
+    if (stage === 'download' && (tipT += 1 / 60) > 1.6) { tipT = 0; tipI = (tipI + 1) % tips.length; document.getElementById('lmsg').textContent = tips[tipI]; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__loader = {
+    set(f, st) {
+      prog = Math.max(prog, f); stage = st || stage;
+      document.getElementById('lpct').textContent = Math.round(prog * 100) + '%';
+      if (stage === 'build') document.getElementById('lmsg').textContent = 'Building Västerås…';
+    },
+    done() {
+      prog = 1; document.getElementById('lpct').textContent = '100%'; document.getElementById('lmsg').textContent = 'Ready!';
+      setTimeout(() => { const l = document.getElementById('loader'); l.classList.add('out'); setTimeout(() => { dead = true; l.remove(); }, 700); }, 350);
+    },
+    fail(msg) { dead = false; document.getElementById('loader').classList.add('err'); document.getElementById('lmsg').textContent = msg; document.getElementById('lpct').textContent = ''; },
+  };
+})();
+</script>
 <canvas id="screen"></canvas>
 <div id="vignette"></div>
 <div id="scan"></div>

@@ -1331,9 +1331,11 @@ async function boot() {
   const status = $('status');
   status.textContent = 'Loading Västerås…';
   let map;
-  try { map = await loadMapBrowser(new URL('../data/', import.meta.url).href, f => status.textContent = `Building Västerås… ${Math.round(f * 100)}%`); }
-  catch (e) { status.textContent = 'Failed to load map data: ' + e.message; return; }
+  const L = window.__loader;
+  try { map = await loadMapBrowser(new URL('../data/', import.meta.url).href, (f, st) => { if (L) L.set(f, st); else status.textContent = `Loading Västerås… ${Math.round(f * 100)}%`; }); }
+  catch (e) { status.textContent = 'Failed to load map data: ' + e.message; if (L) L.fail('Could not load the map: ' + e.message); return; }
   status.textContent = '';
+  if (L) L.done();
   $('menu').classList.add('ready');
   const nameIn = $('name');
   let saved = null; try { saved = localStorage.getItem('aros-name'); } catch {}

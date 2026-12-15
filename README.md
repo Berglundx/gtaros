@@ -200,6 +200,11 @@ in the city (a new place every game): it
 
   The names and addresses are real Västerås businesses (from the Overture places data); the game
   is not affiliated with any of them.
+- **Loading screen**: drawn straight from the page with no outside files, so it shows on the
+  first frame: a pixel car chased down a street by a police car over a real download and
+  build progress bar, then it fades into the menu.
+- **No dead ends**: a flood fill over the walkable ground finds courtyards and passages sealed by
+  buildings; nobody spawns or respawns there and no weapon crates are put there.
 - **Multiplayer**: an authoritative world (the Node server, or the host's browser) runs traffic,
   pedestrians, police and the clock. Clients predict their own player and car, interpolate everything else, and only
   receive what is within 170 m.
@@ -211,6 +216,7 @@ tools/fetch_overture.py   download Overture Maps (OSM) parquet row groups for th
 tools/fetch_dem.py        download Copernicus GLO-30 terrain heights for the bbox (public AWS bucket)
 tools/geo.py              map extent and projection shared by the build tools
 tools/landmarks.py        style landmarks (colours, roofs, spires, towers) and list sightseeing spots
+tools/reach.mjs           flood-fill the walkable ground and mark walled-in path nodes (no spawns there)
 tools/build_map.py        rasterise to a 0.5 m material grid + JSON (buildings, roads, graphs, lamps, trees,
                           bridge decks cut from road_flags/level_rules, 8 m terrain grid)
 tools/build_web.sh        static single-player build → dist/

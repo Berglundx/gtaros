@@ -57,7 +57,7 @@ export function stepCar(car, inp, map, dt) {
     const L = T.len * 0.6, a = L * 0.5, b = L * 0.5, I = a * b * 1.15;
     const env = (1 - snow * 0.55) * (offroad ? 0.8 : 1) * (T.grip / 7.5);
     const FfMax = 14 * env;                                          // front axle grip (m/s^2 of the car)
-    let rear = 1 - dr * (inp.hb ? 0.85 : inp.th < 0 ? 0.84 : inp.th > 0 ? 0.66 : 0.68);
+    let rear = 1 - dr * (inp.hb ? 0.8 : inp.th < 0 ? 0.76 : inp.th > 0 ? 0.57 : 0.6);
     rear += (0.85 - rear) * clamp((slipA - 0.8) / 0.35, 0, 1);       // past ~45-65 deg the tyres catch before a full spin
     const FrMax = 14 * env * rear;
     const C = 75;                                                    // cornering stiffness per axle (per rad)

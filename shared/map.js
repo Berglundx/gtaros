@@ -17,6 +17,8 @@ export class GameMap {
     this.trees = json.trees;
     this.carGraph = prepGraph(json.carGraph);
     this.pedGraph = prepGraph(json.pedGraph);
+    // path nodes in walled-off pockets (tools/reach.mjs): never spawn people or crates there
+    this.trapped = new Set(json.meta.trapped || []);
     this.spawn = json.meta.spawn;
     this.roadClasses = json.meta.roadClasses;
     const bb = json.meta.bbox; this._bb = bb;
@@ -340,13 +342,27 @@ export function astar(g, a, b, maxIter = 20000, wk = null) { // wk(width) → co
   return null;
 }
 
+// Fetch a file while counting the bytes as they arrive (for the loading screen).
+async function fetchCounted(url, onBytes) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url.split('/').pop() + ': HTTP ' + r.status);
+  if (!r.body || !r.body.getReader) { const b = await r.blob(); onBytes(b.size); return b; }
+  const rd = r.body.getReader(), parts = [];
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); onBytes(value.length); }
+  return new Blob(parts);
+}
+
+// onProgress(fraction 0..1, stage) : stage 'download' then 'build'
 export async function loadMapBrowser(base = '../data/', onProgress) {
-  const j = await fetch(base + 'map.json').then(r => r.json());
+  let got = 0, est = 6.6e6; // rough size of map.json + the PNG strips; refined once the json is in
+  const dl = n => { got += n; if (onProgress) onProgress(Math.min(0.99, got / est) * 0.8, 'download'); };
+  const j = JSON.parse(await (await fetchCounted(base + 'map.json', dl)).text());
+  est = Math.max(got + 3.1e6 * ((j.meta.strip ? Math.ceil(j.meta.h / j.meta.strip) : 1) / 4), got + 1);
   // The material grid ships as PNG strips with 3 cells packed per RGB pixel (lossless).
   const W = j.meta.w, H = j.meta.h, S = j.meta.strip || H, grid = new Uint8Array(W * H);
   const n = Math.ceil(H / S);
   const blobs = [];
-  for (let i = 0; i < n; i++) blobs.push(fetch(base + (j.meta.strip ? `map-${i}.png` : 'map.png')).then(r => r.blob()));
+  for (let i = 0; i < n; i++) blobs.push(fetchCounted(base + (j.meta.strip ? `map-${i}.png` : 'map.png'), dl));
   let done = 0;
   for (let i = 0; i < n; i++) {
     const bmp = await createImageBitmap(await blobs[i], { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -364,7 +380,7 @@ export async function loadMapBrowser(base = '../data/', onProgress) {
         for (let x = 0; x < W; x++) { const p = x / 3 | 0; grid[o + x] = px[s + p * 4 + (x - p * 3)]; }
       }
       done += h;
-      if (onProgress) onProgress(done / H);
+      if (onProgress) onProgress(0.8 + 0.2 * done / H, 'build');
     }
     cv.width = cv.height = 1; // free the canvas memory before the next strip
   }

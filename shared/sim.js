@@ -122,9 +122,12 @@ export class World {
     for (let k = 0; k < 24; k++) {
       const a = this.R() * Math.PI * 2, d = Math.sqrt(this.R()) * rad;
       const u = g.nearest(x + Math.cos(a) * d, y + Math.sin(a) * d, 60);
-      if (u < 0) continue;
+      if (u < 0 || this.map.trapped.has(u)) continue; // walled-in courtyard or passage: no way out
       const px = g.x(u) + (this.R() - 0.5) * 2, py = g.y(u) + (this.R() - 0.5) * 2;
       if (this.map.solid(px, py) || this.map.water(px, py) || this.map.underDeck(px, py)) continue;
+      // the nudge off the path must not cross a wall into a neighbouring pocket
+      const ox = px - g.x(u), oy = py - g.y(u), ol = Math.hypot(ox, oy);
+      if (ol > 0.05 && this.map.raycast(g.x(u), g.y(u), ox / ol, oy / ol, ol) < ol - 0.01) continue;
       let near = 999;
       for (const o of this.players.values()) if (!o.dead) near = Math.min(near, Math.hypot(o.x - px, o.y - py));
       const sc = Math.min(near, 60);
@@ -143,7 +146,7 @@ export class World {
       const u = Math.floor(this.R() * n);
       const x = g.x(u), y = g.y(u), d = Math.hypot(x - sx, y - sy);
       if (this.R() > 0.15 + Math.exp(-d / 700)) continue;
-      if (this.map.solid(x, y) || this.map.water(x, y) || this.map.underDeck(x, y)) continue;
+      if (this.map.trapped.has(u) || this.map.solid(x, y) || this.map.water(x, y) || this.map.underDeck(x, y)) continue;
       if (pts.some(p => Math.abs(p[0] - x) < 19 && Math.abs(p[1] - y) < 19)) continue;
       pts.push([x, y]);
       let r = this.R() * tot, k = kinds[0][0];
