@@ -154,7 +154,8 @@ in the city (a new place every game): it
   Police are kept rare: about one car in 80 in traffic is a patrol, and a chase sends one
   police car per star, four at most.
 - **Weapons**: 390 big glowing crates are scattered across the city (more of them near the centre)
-  and respawn after 30 s: pistol, machine gun, shotgun, electro gun (arcs up to 27 m), flamethrower, rocket
+  and respawn after 30 s: pistol, machine gun, shotgun, electro gun (arcs up to 27 m that leap over railings, ramps and raised roundabouts, reach
+  4.5 m up or down, and zap cars when no one else is in reach), flamethrower, rocket
   launcher, grenades, molotovs, plus health and body armour. Your arsenal resets when you die.
 - **Deathmatch**: the first player to reach the frag limit (10 by default) wins the round, then a
   new round starts. Arrows at the screen edge point to every other player with their distance,
@@ -171,8 +172,9 @@ in the city (a new place every game): it
 - **Car damage**: cars never flip or roll over; crashes and blasts shove and spin them instead. Any
   car that takes too much damage
   catches fire and burns for 7–10 seconds before it explodes (time to bail out), which can set off
-  a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
-  shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are
+  a chain reaction. Guns chew through cars: a Volvo 240 catches fire after about 18 pistol
+  shots or 3 s of machine-gun fire, the electro gun and flamethrower cook them fast, and
+  rockets, grenades and the tank wreck them outright. Cars are
   quick: a Saab 900 Turbo tops out around 250 km/h.
 - **Traffic AI**: the E18 has traffic too, at motorway speed (about 100 km/h), turning round where
   the motorway leaves the map. Every car drives somewhere: it picks a destination 250–900 m away and takes the

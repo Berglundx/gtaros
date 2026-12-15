@@ -226,7 +226,7 @@ class Game {
         if (d < r && !me.dead) {
           const k = 1 - d / r;
           if (me.ride) this._damage(dm * 0.3 * k, e.by || 0);
-          else if (me.car) { me.car.hp -= dm * 0.8 * k * (CAR_TYPES[me.car.t].armor || 1); me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
+          else if (me.car) { me.car.hp -= dm * 1.0 * k * (CAR_TYPES[me.car.t].armor || 1); me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
           else this._damage(dm * (0.4 + 0.6 * k), e.by || 0);
         }
         break;
@@ -608,6 +608,26 @@ class Game {
     return out.sort((p, q) => p[0] - q[0]);
   }
 
+  // Electro-gun targets: arcs leap over railings, ramps and kerbs (only buildings stop them) and
+  // reach up or down about 4.5 m, so raised roundabouts and ramps don't swallow them. People and
+  // players come first; cars (sorted as if 5 m further away) get zapped when nobody else is near.
+  _arcTargets(a, range, cone, cars, peds, players) {
+    const me = this.me, out = [], mz = me.lv ? me.z || 0 : 0;
+    const zOf = o => o.lv ? (o.z != null ? o.z : this.map.deckZ(o.x, o.y, mz)) : 0;
+    const add = (o, h, pen = 0) => {
+      const dx = o.x - me.x, dy = o.y - me.y, d = Math.hypot(dx, dy);
+      if (d > range || d < 0.01) return;
+      if (Math.abs(angDiff(a, Math.atan2(dy, dx))) > cone + 0.6 / Math.max(d, 1)) return;
+      if (Math.abs(zOf(o) - mz) > 4.5) return;
+      if (this.map.shotcast(me.x, me.y, dx / d, dy / d, d, 1) < d - 1.2) return;
+      out.push([d, h, o.x, o.y, d + pen]);
+    };
+    for (const e of peds) if (e.st !== 2 && !this.killed.has(e.id)) add(e, { k: 'ped', id: e.id });
+    for (const p of players) if (!p.dead && p.id !== me.id) add(p, p.car >= 0 ? { k: 'car', id: p.car } : { k: 'player', id: p.id });
+    for (const c of cars) if (!c.sunk && !c.wreck && c.id !== this._ownCar && c.id !== me.car?.id) add(c, { k: 'car', id: c.id }, 5);
+    return out.sort((p, q) => p[4] - q[4]);
+  }
+
   _fire(w, cars, peds, players) {
     const me = this.me, R = this.renderer, A = this.audio;
     const sx = me.x + Math.cos(me.a) * 0.5, sy = me.y + Math.sin(me.a) * 0.5;
@@ -633,10 +653,10 @@ class Game {
       return;
     }
     if (w.kind === 'electro') {
-      const ts = this._cone(me.a, w.range, w.cone, cars, peds, players);
+      const ts = this._arcTargets(me.a, w.range, w.cone, cars, peds, players);
       let tx, ty, hits = [];
       if (ts.length) { [, , tx, ty] = ts[0]; hits = [ts[0][1]]; if (ts[1] && ts[1][0] - ts[0][0] < 4) { hits.push(ts[1][1]); R.bolt(tx, ty, ts[1][2], ts[1][3]); } R.sparks(tx, ty, 4, '#9ff0ff'); }
-      else { const a = me.a + (Math.random() - 0.5) * 0.5, d = this.map.raycast(sx, sy, Math.cos(a), Math.sin(a), 7); tx = sx + Math.cos(a) * d; ty = sy + Math.sin(a) * d; }
+      else { const a = me.a + (Math.random() - 0.5) * 0.5, d = this.map.shotcast(sx, sy, Math.cos(a), Math.sin(a), 7, 1); tx = sx + Math.cos(a) * d; ty = sy + Math.sin(a) * d; }
       R.bolt(sx, sy, tx, ty); A.zap(1);
       send([[me.a, Math.hypot(tx - sx, ty - sy)]], hits, { tx, ty });
       return;

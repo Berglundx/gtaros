@@ -454,7 +454,7 @@ export class World {
       const d = Math.hypot(o.x - x, o.y - y);
       if (d < R + 1.5) {
         const f = 1 - d / (R + 1.5);
-        o.hp -= w.dmg * 1.2 * f * (CAR_TYPES[o.t].armor || 1); o.parked = false;
+        o.hp -= w.dmg * 1.5 * f * (CAR_TYPES[o.t].armor || 1); o.parked = false;
         const k = 8 * f / (d || 1); o.vx += (o.x - x) * k; o.vy += (o.y - y) * k; o.av += (this.R() - 0.5) * 4;
         if (o.hp <= 0 && !o.burn) o.burn = 3 + this.R() * 2;
         if (f > 0.3) this._flipCar(o, f);
