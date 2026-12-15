@@ -22,6 +22,8 @@ export class GameMap {
     const bb = json.meta.bbox; this._bb = bb;
     this._mx = 111320 * Math.cos((bb[1] + bb[3]) / 2 * Math.PI / 180);
     this.landmarks = (json.landmarks || []).map(([n, x, y]) => ({ n, x, y }));
+    this.districts = (json.meta.districts || []).map(([n, x, y]) => ({ n, x, y }));
+    this.squares = (json.meta.squares || []).map(([n, r]) => ({ n, r }));
     this._lv = 0; this._lvZ = 0;
     this._initElev(json.elev);
     this._initDecks(json.decks || []);
@@ -135,6 +137,22 @@ export class GameMap {
   matCell(cx, cy) {
     if (cx < 0 || cy < 0 || cx >= this.w || cy >= this.h) return MAT.BUILDING;
     return this.grid[cy * this.w + cx];
+  }
+  // Which part of town (stadsdel) a point is in: the nearest neighbourhood centre, and the
+  // named square when standing on one.
+  district(x, y) {
+    let sq = null;
+    for (const q of this.squares) {
+      const r = q.r, n = r.length / 2; let inside = false;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const xi = r[2 * i], yi = r[2 * i + 1], xj = r[2 * j], yj = r[2 * j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside) { sq = q.n; break; }
+    }
+    let best = null, bd = 1400;
+    for (const d of this.districts) { const e = Math.hypot(d.x - x, d.y - y); if (e < bd) { bd = e; best = d.n; } }
+    return { area: best || 'Västerås', square: sq };
   }
   landmarkNear(x, y, r = 70) {
     let best = null, bd = r;

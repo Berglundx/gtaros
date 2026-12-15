@@ -90,6 +90,7 @@ class Game {
     setTimeout(() => {
       const me = this.me;
       if (me.car) this._leaveCar(false);
+      me.ride = null;
       this.snaps = []; this.offset = null; this.roster = new Map(); this.view = { cars: [], peds: [], players: [] };
       this.link = new LocalLink(this.map, this.name, m => this.onMsg(m), this.opts || {});
     }, 2500);
@@ -143,12 +144,21 @@ class Game {
         else if (T.key === 'tractor') this.toast('Tractor: slow, heavy, goes anywhere', 2.5);
         break;
       }
-      case 'enterFail': this.pendingEnter = false; break;
+      case 'enterFail': this.pendingEnter = false; if (m.full) this.toast('That car is full', 1.5); break;
+      case 'ride': {
+        this.pendingEnter = false; me.ride = { id: m.id, t: m.t };
+        const r = this.roster.get(m.by);
+        this.toast(`Riding with ${r ? r.name : 'your teammate'} · [F] / click shoot out of the window · [E] get out`, 3.5);
+        this.audio.door(1);
+        break;
+      }
+      case 'unride': if (me.ride) this._unride(false); break;
       case 'ejected': this._leaveCar(false); this.toast('You got jacked!', 2.5); break;
       case 'dmg': this._damage(m.amount, m.by, m.car); break;
       case 'shove': if (!me.car) { me.kvx = m.vx; me.kvy = m.vy; this.audio.crash(0.6); this.renderer.shake = Math.max(this.renderer.shake, 0.4); } break;
       case 'busted': {
         if (me.car) this._leaveCar(false);
+        me.ride = null;
         me.dead = true; me.deadT = 3.5; this.bigText('BUSTED', '#4a8bff'); break;
       }
       case 'spawn':
@@ -213,7 +223,8 @@ class Game {
         R.shake = Math.max(R.shake, clamp(0.8 - d / 60, 0, 0.8));
         if (d < r && !me.dead) {
           const k = 1 - d / r;
-          if (me.car) { me.car.hp -= dm * 0.8 * k * (CAR_TYPES[me.car.t].armor || 1); me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
+          if (me.ride) this._damage(dm * 0.3 * k, e.by || 0);
+          else if (me.car) { me.car.hp -= dm * 0.8 * k * (CAR_TYPES[me.car.t].armor || 1); me.car.vx += (me.car.x - e.x) / (d || 1) * 10 * k; me.car.vy += (me.car.y - e.y) / (d || 1) * 10 * k; if (k > 0.3) this._flip(me.car, k); }
           else this._damage(dm * (0.4 + 0.6 * k), e.by || 0);
         }
         break;
@@ -399,6 +410,7 @@ class Game {
       me.deadT -= dt;
       if (me.deadT <= 0) { this.link.send({ type: 'respawn' }); me.deadT = 99; }
     } else if (me.car) this._drive(dt, cars, peds, players);
+    else if (me.ride) this._ride(dt, cars, peds, players);
     else this._walk(dt, cars, peds, players);
 
     // tyre tracks behind every other car near the camera (not up on bridges: decals live on the ground)
@@ -443,6 +455,19 @@ class Game {
       this.streetT = 0.5;
       const n = map.streetName(tgt.x, tgt.y);
       if (n && n !== this.lastStreet) { this.lastStreet = n; const el = $('street'); el.textContent = n; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+      const d = map.district(tgt.x, tgt.y), key = d.area + '|' + (d.square || '');
+      if (key !== this.lastDistrict) {
+        const el = $('district'); el.innerHTML = ''; el.append(d.square || d.area);
+        if (d.square) { const sm = document.createElement('small'); sm.textContent = d.area; el.append(sm); }
+        el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+        // entering a new part of town: a big title card (not on the first frame, and not every few metres)
+        if (this.lastArea && d.area !== this.lastArea && this.time - (this.areaCardT || -99) > 8 && !this.camHold) {
+          this.areaCardT = this.time;
+          const pl = $('place'); pl.querySelector('.t').textContent = d.area; pl.querySelector('.s').textContent = 'Västerås';
+          pl.classList.remove('show'); void pl.offsetWidth; pl.classList.add('show');
+        }
+        this.lastDistrict = key; this.lastArea = d.area;
+      }
     }
     this.pressed.clear();
   }
@@ -618,7 +643,7 @@ class Game {
       if (f.t <= 0) { this.fireZones.splice(i, 1); continue; }
       if (Math.random() < 0.7) R.fire(f.x + (Math.random() - 0.5) * 3.5, f.y + (Math.random() - 0.5) * 3.5);
       if (Math.random() < 0.1) R.smoke(f.x, f.y, true);
-      if (!me.dead && !me.car && Math.hypot(me.x - f.x, me.y - f.y) < 2.6) this._damage(30 * dt, f.by);
+      if (!me.dead && !me.car && !me.ride && Math.hypot(me.x - f.x, me.y - f.y) < 2.6) this._damage(30 * dt, f.by);
     }
   }
 
@@ -716,14 +741,14 @@ class Game {
       if (Math.abs(pr[1] - c.x) > 5 || Math.abs(pr[2] - c.y) > 5) continue;
       const h = circleVsCar(pr[1], pr[2], info.r, c); if (!h) continue;
       const sturdy = pr[0] === PROP.LAMP || pr[0] === PROP.BOLLARD;
-      if (sturdy && sp0 < 6 && !T.armor) { c.x -= h[0] * h[2]; c.y -= h[1] * h[2]; c.vx *= 0.5; c.vy *= 0.5; continue; }
+      if (sturdy && sp0 < 3.5 && !T.armor) { c.x -= h[0] * h[2]; c.y -= h[1] * h[2]; c.vx *= 0.5; c.vy *= 0.5; continue; }
       const vx = c.vx * 1.3 + (Math.random() - 0.5) * 4, vy = c.vy * 1.3 + (Math.random() - 0.5) * 4;
       this.knocked.set(i, { x: pr[1], y: pr[2], a: pr[3], vx, vy, va: (Math.random() - 0.5) * 12, local: this.time + 1, seen: this.time });
       this.link.send({ type: 'knock', id: i, vx, vy });
       if (!T.armor) { c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * sp0 / 15; }
-      if (info.dmg > 5) R.shake = Math.max(R.shake, 0.25);
+      if (info.dmg > 2) R.shake = Math.max(R.shake, 0.18);
       this._propFx(i, pr[1], pr[2], 1);
-      if (pr[0] === PROP.LAMP && sp0 > 22 && Math.random() < 0.5) this._flip(c, 0.6);
+      if (pr[0] === PROP.LAMP && sp0 > 30 && Math.random() < 0.1) this._flip(c, 0.5);
       if (T.armor) this.audio.crash(0.5);
     }
     // oil slicks
@@ -931,6 +956,36 @@ class Game {
     }
   }
 
+  // Riding along in a teammate's car: you sit where the car is and shoot out of the side windows.
+  _ride(dt, cars, peds, players) {
+    const me = this.me, c = cars.find(o => o.id === me.ride.id);
+    if (!c || c.wreck || c.sunk) { this._unride(true); return; }
+    this._rideCar = c;
+    me.x = c.x; me.y = c.y; me.lv = c.lv | 0; me.z = c.z || 0; me.a = c.a; me.anim = 0;
+    const ap = this.auto ? this.pilot.walk(dt, cars, peds, players) : null;
+    this.fireT -= dt;
+    if (ap && ap.weapon !== undefined && me.ammo[ap.weapon] > 0) me.w = ap.weapon;
+    if (this.key('KeyF', 'ControlLeft') || this.mouse.down || (ap && ap.shoot)) this._driveBy(c, CAR_TYPES[c.t], cars, peds, players);
+    if (this.hit('KeyE', 'Enter')) this._unride(true);
+  }
+
+  _unride(send) {
+    const me = this.me, r = me.ride; if (!r) return;
+    const c = this.view.cars.find(o => o.id === r.id);
+    if (c) {
+      const T = CAR_TYPES[c.t];
+      this.map.enter(c);
+      for (const side of [-1, 1]) { // passengers get out on the right
+        const x = c.x - Math.sin(c.a) * side * (T.wid / 2 + 0.7), y = c.y + Math.cos(c.a) * side * (T.wid / 2 + 0.7);
+        if (!this.map.solid(x, y)) { me.x = x; me.y = y; break; }
+      }
+      this.map.updLevel(me); this.map.leave();
+      if (Math.hypot(c.vx, c.vy) > 8) this._damage(Math.hypot(c.vx, c.vy) * 1.5, 0); // bailing out at speed hurts
+    }
+    me.ride = null; this._rideCar = null; this.audio.door(1);
+    if (send) this.link.send({ type: 'exit' });
+  }
+
   _leaveCar(send, blownUp = false) {
     const me = this.me, c = me.car; if (!c) return;
     const T = CAR_TYPES[c.t];
@@ -985,7 +1040,7 @@ class Game {
     this._arrows(v.players);
     this.hudT -= dt;
     if (this.hudT <= 0) { this.hudT = 0.1; this._hud(); }
-    if (this.me.car) this._speedo(this.me.car);
+    if (this.me.car || (this.me.ride && this._rideCar)) this._speedo(this.me.car || this._rideCar);
     this._minimap(cars, players);
   }
 
@@ -1054,7 +1109,7 @@ class Game {
     const icon = this.clock >= 21.5 || this.clock < 4 ? '☾' : '☀';
     const tg = me.car || me, alt = Math.round(this.map.elev(tg.x, tg.y) + (tg.lv ? tg.z || 0 : 0));
     $('clock').textContent = `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')} ${icon} ▲${alt}m`;
-    const c = me.car;
+    const c = me.car || (me.ride && this._rideCar);
     $('carhud').style.display = c ? 'block' : 'none';
     if (c) {
       $('carhp').style.width = clamp(c.hp / CAR_TYPES[c.t].hp * 100, 0, 100) + '%';

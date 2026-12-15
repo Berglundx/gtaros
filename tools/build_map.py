@@ -679,6 +679,24 @@ spawn = spawn_xy or proj(16.5436, 59.6104)  # Stora torget
 meta = {'cell': CELL, 'w': GW, 'h': GH, 'widthM': round(WIDTH_M, 1), 'heightM': round(HEIGHT_M, 1),
         'bbox': BBOX, 'materials': M, 'spawn': [round(spawn[0], 1), round(spawn[1], 1)],
         'roadClasses': CLS, 'strip': 2048, 'attribution': '© OpenStreetMap contributors, Overture Maps Foundation; terrain: Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA'}
+# ---------------- districts (stadsdelar) ----------------
+# Overture neighbourhoods are points: the HUD names the nearest one. Squares (microhoods) with an
+# outline are named when you stand on them. "Centrum" covers the old town around Stora torget.
+districts, squares = [['Centrum', round(spawn[0], 1), round(spawn[1], 1)]], []
+if os.path.exists(f'{RAW}/division.parquet'):
+    for r in read('division'):
+        n = (r.get('names') or {}).get('primary')
+        if r['subtype'] != 'macrohood' or not n: continue
+        c = r['geom'].centroid
+        if -300 < c.x < WIDTH_M + 300 and -300 < c.y < HEIGHT_M + 300 and not any(d[0] == n for d in districts): districts.append([n, round(c.x, 1), round(c.y, 1)])
+if os.path.exists(f'{RAW}/division_area.parquet'):
+    for r in read('division_area'):
+        n = (r.get('names') or {}).get('primary')
+        if r['subtype'] != 'microhood' or not n: continue
+        g = r['geom']; g = max(g.geoms, key=lambda p: p.area) if hasattr(g, 'geoms') else g
+        squares.append([n, [round(v, 1) for p in g.exterior.coords[:-1] for v in p]])
+print('districts', len(districts), 'squares', len(squares))
+meta['districts'] = districts; meta['squares'] = squares
 out = {'meta': meta, 'buildings': buildings, 'roads': road_out, 'rails': rail_out, 'carGraph': car_graph,
        'pedGraph': ped_graph, 'lamps': lamps, 'trees': trees, 'decks': decks}
 if elev: out['elev'] = elev

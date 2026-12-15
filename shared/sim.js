@@ -181,6 +181,13 @@ export class World {
         const c = this.cars.get(msg.id);
         if (!c || c.hp <= 0 || c.wreck || p.car >= 0) { this.send(pid, { type: 'enterFail' }); break; }
         if (Math.hypot(c.x - p.x, c.y - p.y) > 6) { this.send(pid, { type: 'enterFail' }); break; }
+        if (typeof c.drv === 'number' && c.drv !== pid && this.mates(p, this.players.get(c.drv))) { // a teammate is driving: ride along
+          let n = 0; for (const o of this.players.values()) if (o.car === c.id && o.id !== c.drv) n++;
+          if (n >= 3) { this.send(pid, { type: 'enterFail', full: true }); break; }
+          p.car = c.id; this.send(pid, { type: 'ride', id: c.id, t: c.t, by: c.drv });
+          this.event({ k: 'door', x: c.x, y: c.y });
+          break;
+        }
         if (typeof c.drv === 'number' && c.drv !== pid) {
           const other = this.players.get(c.drv);
           if (other) { other.car = -1; this.send(other.id, { type: 'ejected', by: pid }); }
@@ -704,6 +711,7 @@ export class World {
     const all = [...this.players.values()];
     const players = all.filter(p => !p.bot);
     this.map.snow = this.snow;
+    this._checkRiders();
 
     if (this.tickN % 15 === 0) this._population(players);
     if (!this.cars.has(this.tankId) && (this.tankT += dt) > 180) this._spawnTank();
@@ -1206,6 +1214,17 @@ export class World {
       const pr = this.map.props.list[i]; if (this.knocked.has(i)) continue;
       const dx = pr[1] - x, dy = pr[2] - y, d = Math.hypot(dx, dy);
       if (d < R) { const f = (1 - d / R) * 22 / (d || 1); this._knock(i, dx * f, dy * f); }
+    }
+  }
+
+  // Passengers ride only while a teammate drives an intact car.
+  _checkRiders() {
+    for (const p of this.players.values()) {
+      if (p.car < 0 || p.bot) continue;
+      const c = this.cars.get(p.car);
+      if (c && c.drv === p.id) continue;
+      if (!c || c.wreck || c.sunk || typeof c.drv !== 'number' || !this.mates(p, this.players.get(c.drv))) { p.car = -1; this.send(p.id, { type: 'unride' }); }
+      else { p.x = c.x; p.y = c.y; p.lv = c.lv | 0; p.z = c.z || 0; }
     }
   }
 

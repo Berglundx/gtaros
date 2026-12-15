@@ -1,4 +1,4 @@
-# AROS CITY: top-down mayhem in Västerås
+# GTAros: top-down mayhem in Västerås
 
 A multiplayer, top-down, pixel-art car game in the spirit of the classic overhead crime games.
 It is set on a **real map of Västerås**: centrum, Gideonsberg, Östermalm, Kopparlunden, Malmaberg and
@@ -32,7 +32,9 @@ The options row under the buttons applies to the games you host and to solo play
 - **COPS: ON / OFF**: with cops off there is no police and no wanted level.
 - **MODE**: every man for himself, or **TEAMS** (red against blue). Teammates can't hurt each
   other, wear their team's colours, are marked ▲ above their heads, and the first team to
-  20 frags wins the round. Bots fill the smaller team.
+  20 frags wins the round. Bots fill the smaller team. Press **E** at a car a teammate is
+  driving to ride along (up to three passengers): you shoot out of the side windows with your
+  own weapons while they drive, and **E** gets you out again.
 - **BOTS**: 0 to 7 bots.
 
 Hosting needs edit access to the page (the owner always has it); anyone the page is shared
@@ -121,6 +123,9 @@ in the city (a new place every game): it
   drives into water stalls and stops dead. Every car leaves tyre marks: faint rubber on asphalt,
   brown ruts on grass and gravel, and black skids when you brake or drift. An analog speedometer
   (scaled to each car's top speed, red zone at the top end) sits in the corner while you drive.
+- **Where am I**: the part of town you're in (Centrum, Östermalm, Viksäng, Kopparlunden… 35
+  stadsdelar from Overture's neighbourhood data, plus the named squares) stays on screen with the
+  street name under it, and a big title card comes up when you cross into a new district.
 - **Drive-bys**: in a car without a weapon of its own, shooting leans out of the window with the
   gun in your hands. The mouse aims (out of either side window, never through the windscreen);
   with the keyboard it locks onto the nearest rival, police car or pedestrian off to the side.
@@ -148,10 +153,11 @@ in the city (a new place every game): it
   Gamla vattentornet, Stadshotellet, Konserthuset and more have hand-tuned colours, roof shapes
   and floodlighting at night. Building parts (towers) come from Overture.
 - **Dynamic streets**: 3,300 lamp posts, bins, benches and bollards. Hit them hard enough and
-  they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars; flattened
+  they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
+  you plough through them with barely a dent or a slowdown; flattened
   props respawn when nobody is around.
-- **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or hitting a lamp
-  post at speed. A car that lands on its roof catches fire, and any car that takes too much damage
+- **Car damage**: cars flip and roll from hard crashes, kerb trips, rocket blasts or (rarely) clipping a
+  lamp post flat out. A car that lands on its roof catches fire, and any car that takes too much damage
   catches fire and burns for 7–10 seconds before it explodes (time to bail out), which can set off
   a chain reaction. Cars are tough: guns barely dent them (a Volvo 240 takes about 37 pistol
   shots to catch fire), while rockets, grenades, the tank and crashes do real damage. Cars are

@@ -7,7 +7,7 @@ from geo import BBOX  # xmin ymin xmax ymax
 THEMES = {'building': 'theme=buildings/type=building', 'segment': 'theme=transportation/type=segment',
           'land_use': 'theme=base/type=land_use', 'water': 'theme=base/type=water', 'land': 'theme=base/type=land',
           'place': 'theme=places/type=place', 'building_part': 'theme=buildings/type=building_part',
-          'division': 'theme=divisions/type=division', 'address': 'theme=addresses/type=address'}
+          'division': 'theme=divisions/type=division', 'division_area': 'theme=divisions/type=division_area', 'address': 'theme=addresses/type=address'}
 import os
 if os.environ.get('BBOX'): BBOX = tuple(map(float, os.environ['BBOX'].split(',')))
 s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')

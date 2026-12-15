@@ -5,10 +5,10 @@ import { MAT, hash2 } from './constants.js';
 export const PROP = { LAMP: 0, BIN: 1, BENCH: 2, BOLLARD: 3 };
 // r: collision radius, mass: how much it slows a car, dmg: car damage at speed
 export const PROP_INFO = [
-  { key: 'lamp', r: 0.35, mass: 0.55, dmg: 18 },
+  { key: 'lamp', r: 0.35, mass: 0.14, dmg: 4 },
   { key: 'bin', r: 0.45, mass: 0.06, dmg: 1 },
   { key: 'bench', r: 0.9, mass: 0.18, dmg: 4 },
-  { key: 'bollard', r: 0.25, mass: 0.35, dmg: 10 },
+  { key: 'bollard', r: 0.25, mass: 0.1, dmg: 3 },
 ];
 
 export function makeProps(map) {
