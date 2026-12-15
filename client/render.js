@@ -546,9 +546,9 @@ export class Renderer {
       if (!inView(x, y, 4)) continue;
       const col = PICKUP_COLORS[k], sp = pickupSprite(k, col);
       const bob = Math.sin(v.time * 3 + id) * 1.2, sq = Math.abs(Math.cos(v.time * 2.2 + id * 0.7));
-      const w = Math.max(2, Math.round(11 * (S / PPM) * 0.8 * (0.35 + 0.65 * sq))), h = Math.round(11 * (S / PPM) * 0.8);
+      const w = Math.max(2, Math.round(11 * (S / PPM) * 1.5 * (0.35 + 0.65 * sq))), h = Math.round(11 * (S / PPM) * 1.5);
       const X = Math.round(tx(x)), Y = Math.round(ty(y) + bob);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(X - 4, Math.round(ty(y)) + 3, 8, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(X - (w >> 1), Math.round(ty(y)) + (h >> 1) + 1, w, 3);
       ctx.drawImage(sp, X - (w >> 1), Y - (h >> 1), w, h);
       pickGlow.push([X, Y, col]);
     }
@@ -613,7 +613,7 @@ export class Renderer {
     const L = this.lctx, glow = this.gctx;
     glow.globalCompositeOperation = 'source-over'; glow.clearRect(0, 0, this.glow.width, this.glow.height);
     glow.globalCompositeOperation = 'lighter';
-    for (const [X, Y, col] of pickGlow) { glow.globalAlpha = 0.55 + night * 0.45; const r = 7; glow.drawImage(glowSprite(hexA(col, 0.9)), X / 2 - r, Y / 2 - r, r * 2, r * 2); }
+    for (const [X, Y, col] of pickGlow) { glow.globalAlpha = 0.55 + night * 0.45; const r = 10; glow.drawImage(glowSprite(hexA(col, 0.9)), X / 2 - r, Y / 2 - r, r * 2, r * 2); }
     glow.globalAlpha = 1;
     if (lights || ambLum < 0.98) {
       L.globalCompositeOperation = 'source-over';

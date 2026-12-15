@@ -78,6 +78,7 @@ export class Audio {
   // swoop and vibrato. seed picks the voice (low or high, vowel); pain = short and sharp,
   // otherwise a longer panicked scream.
   scream(vol = 1, seed = Math.random() * 1e6, pain = false) {
+    return; // screams removed by request
     if (!this.ctx || vol < 0.03) return;
     const now = this.ctx.currentTime;
     if (now < (this._scrT || 0)) return;            // never a wall of screams

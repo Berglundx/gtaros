@@ -152,7 +152,7 @@ export class World {
       this.pickups.set(id, { id, k, x: r2(x), y: r2(y), t: 0 });
     }
   }
-  _take(p, id, dist = 3.5) {
+  _take(p, id, dist = 4.2) {
     const pk = this.pickups.get(id);
     if (!pk || pk.t > 0 || p.dead || Math.hypot(pk.x - p.x, pk.y - p.y) > dist) return -1;
     pk.t = 30;

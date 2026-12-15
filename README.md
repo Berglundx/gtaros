@@ -136,8 +136,9 @@ in the city (a new place every game): it
   Rockets, grenades and the flamethrower (a 15 m jet of fire) work too; mind the blast.
 - **Sound**: original chiptune music plays in the background (three tunes plus a faster chase
   theme that kicks in at two wanted stars); **N** turns it on or off. Engines are kept quiet in
-  the mix, and people scream when gunfire goes off near them and when they are hit.
-- **Gameplay**: carjack anything (drivers get thrown out), drift physics, crash damage, burning wrecks and
+  the mix.
+- **Gameplay**: carjack anything (drivers get thrown out), drift physics (slam the brakes while steering
+  and the car slides sideways a bit; Space is the full handbrake drift), crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
   panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
   parked cars.
@@ -146,8 +147,8 @@ in the city (a new place every game): it
   You get BUSTED if they catch you, and the stars fade if you lie low for 15 s.
   Police are kept rare: about one car in 80 in traffic is a patrol, and a chase sends one
   police car per star, four at most.
-- **Weapons**: 180 glowing crates are scattered across the city (more of them near the centre)
-  and respawn after 30 s: pistol, machine gun, shotgun, electro gun, flamethrower, rocket
+- **Weapons**: 180 big glowing crates are scattered across the city (more of them near the centre)
+  and respawn after 30 s: pistol, machine gun, shotgun, electro gun (arcs up to 27 m), flamethrower, rocket
   launcher, grenades, molotovs, plus health and body armour. Your arsenal resets when you die.
 - **Deathmatch**: the first player to reach the frag limit (10 by default) wins the round, then a
   new round starts. Arrows at the screen edge point to every other player with their distance,
@@ -159,7 +160,7 @@ in the city (a new place every game): it
   and floodlighting at night. Building parts (towers) come from Overture.
 - **Dynamic streets**: 3,300 lamp posts, bins, benches and bollards. Hit them hard enough and
   they fly. A lamp post you knock down goes dark. Lamps and bollards stop slow cars, but at speed
-  you plough through them with barely a dent or a slowdown; flattened
+  you plough through them with barely a scratch (a lamp post at full speed costs about 1–2 % of a car's health) or a slowdown; flattened
   props respawn when nobody is around.
 - **Car damage**: cars never flip or roll over; crashes and blasts shove and spin them instead. Any
   car that takes too much damage

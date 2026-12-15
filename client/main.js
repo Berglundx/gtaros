@@ -386,7 +386,7 @@ class Game {
     if (me.ammo[me.w] <= 0) this.cycleWeapon(-1);
     // pickups (on foot or driving over them)
     if (!me.dead) for (const [id, k, x, y] of this.pickups) {
-      const r = me.car ? 2.6 : 1.4;
+      const r = me.car ? 2.8 : 2.0;
       if (Math.abs(x - me.x) < r && Math.abs(y - me.y) < r && !(this.pendingPick.get(id) > this.time)) {
         if (k === PICK_HEALTH && me.hp >= 100) continue;
         if (k === PICK_ARMOR && me.armor >= 100) continue;
@@ -766,9 +766,8 @@ class Game {
       this.knocked.set(i, { x: pr[1], y: pr[2], a: pr[3], vx, vy, va: (Math.random() - 0.5) * 12, local: this.time + 1, seen: this.time });
       this.link.send({ type: 'knock', id: i, vx, vy });
       if (!T.armor) { c.vx *= 1 - info.mass; c.vy *= 1 - info.mass; c.hp -= info.dmg * sp0 / 15; }
-      if (info.dmg > 2) R.shake = Math.max(R.shake, 0.18);
+      if (info.dmg > 3) R.shake = Math.max(R.shake, 0.18);
       this._propFx(i, pr[1], pr[2], 1);
-      if (pr[0] === PROP.LAMP && sp0 > 30 && Math.random() < 0.1) this._flip(c, 0.5);
       if (T.armor) this.audio.crash(0.5);
     }
     // oil slicks
