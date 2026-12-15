@@ -139,12 +139,12 @@ export class World {
     const kinds = [[W.pistol, 3], [W.mg, 3], [W.shotgun, 2.5], [W.electro, 1.4], [W.flame, 1.4], [W.rocket, 1.2], [W.grenade, 2], [W.molotov, 2], [PICK_HEALTH, 2.6], [PICK_ARMOR, 2]];
     const tot = kinds.reduce((s, k) => s + k[1], 0);
     const pts = [];
-    for (let tries = 0; pts.length < 300 && tries < 20000; tries++) {
+    for (let tries = 0; pts.length < 390 && tries < 30000; tries++) {
       const u = Math.floor(this.R() * n);
       const x = g.x(u), y = g.y(u), d = Math.hypot(x - sx, y - sy);
-      if (this.R() > 0.12 + Math.exp(-d / 700)) continue;
+      if (this.R() > 0.15 + Math.exp(-d / 700)) continue;
       if (this.map.solid(x, y) || this.map.water(x, y) || this.map.underDeck(x, y)) continue;
-      if (pts.some(p => Math.abs(p[0] - x) < 22 && Math.abs(p[1] - y) < 22)) continue;
+      if (pts.some(p => Math.abs(p[0] - x) < 19 && Math.abs(p[1] - y) < 19)) continue;
       pts.push([x, y]);
       let r = this.R() * tot, k = kinds[0][0];
       for (const [kk, w] of kinds) { r -= w; if (r <= 0) { k = kk; break; } }
@@ -338,7 +338,7 @@ export class World {
         }
         e.hp -= dmg;
         if (e.hp <= 0) { this._killPed(e, h.how === 'car' ? 'splat' : kind === 'flame' || kind === 'electro' ? 'burn' : 'shot'); p.money += 10; p.kills += 0; this._crime(p, e.cop ? 2 : 0.6); }
-        else if (!e.cop) { e.st = 1; e.fleeT = 6; e.fx = p.x; e.fy = p.y; }
+        else if (!e.cop) { e.st = 1; e.fleeT = 7; e.fx = p.x; e.fy = p.y; e.fs = 8; } // wounded: sprint away
         else { e.st = 3; e.chase = p.id; this._crime(p, 1); }
       }
     } else if (h.k === 'car') {
@@ -702,7 +702,7 @@ export class World {
   _panic(x, y, r, mild = false) {
     for (const e of this.peds.values()) {
       if (e.st === 2 || e.st === 4) continue;
-      if (e.st !== 3 && Math.hypot(e.x - x, e.y - y) < r) { e.st = 1; e.fleeT = mild ? 2 : 6 + this.R() * 4; e.fx = x; e.fy = y; }
+      if (e.st !== 3 && Math.hypot(e.x - x, e.y - y) < r) { e.st = 1; e.fleeT = mild ? 2 : 6 + this.R() * 4; e.fx = x; e.fy = y; e.fs = Math.max(e.fs || 0, mild ? 4.6 : 6.6 + this.R() * 0.9); }
     }
   }
 
@@ -1127,7 +1127,8 @@ export class World {
         }
         tx = f.ox + bx + 0.5; ty = f.oy + by + 0.5;
       }
-    } else if (t.wanted >= 3 && d < 22) {
+    }
+    if (t.wanted >= 3 && d < 22 && this.map.shotcast(e.x, e.y, dx / d, dy / d, d, e.lv | 0) >= d - 0.3) {
       e.fire -= dt;
       if (e.fire <= 0) {
         e.fire = 0.9 + this.R() * 1.4;
@@ -1181,7 +1182,7 @@ export class World {
         if (sp > 7 && (c.vx * dx + c.vy * dy) / (sp * d) > 0.85) {
           // dive sideways out of the car's path (sometimes too late)
           if (d < 5.5 && this.R() < 0.5) { const sd = (c.vx * dy - c.vy * dx) > 0 ? 1 : -1; moveWalker(e, -c.vy / sp * sd * 1.6, c.vx / sp * sd * 1.6, this.map); }
-          e.st = 1; e.fleeT = 1.2; e.fx = c.x; e.fy = c.y;
+          e.st = 1; e.fleeT = 1.2; e.fx = c.x; e.fy = c.y; e.fs = Math.max(e.fs || 0, 5);
         }
       }
     }
@@ -1192,10 +1193,11 @@ export class World {
       let dx = e.x - e.fx, dy = e.y - e.fy; const l = Math.hypot(dx, dy) || 1;
       const ang = Math.atan2(dy / l, dx / l) + Math.sin(this.time * 2 + e.id) * 0.5;
       e.a = ang;
-      if (!moveWalker(e, Math.cos(ang) * 4.6 * dt, Math.sin(ang) * 4.6 * dt, this.map)) { e.fx = e.x + (this.R() - 0.5) * 4; e.fy = e.y + (this.R() - 0.5) * 4; }
+      const fs = e.fs || 4.6;
+      if (!moveWalker(e, Math.cos(ang) * fs * dt, Math.sin(ang) * fs * dt, this.map)) { e.fx = e.x + (this.R() - 0.5) * 4; e.fy = e.y + (this.R() - 0.5) * 4; }
       if (this.map.waterAt(e)) { e.fx = e.x - Math.cos(ang) * 3; e.fy = e.y - Math.sin(ang) * 3; }
       if (e.fleeT <= 0) {
-        e.st = 0; const u = g.nearest(e.x, e.y, 60);
+        e.st = 0; e.fs = 0; const u = g.nearest(e.x, e.y, 60);
         if (u >= 0 && g.adj[u].length) { e.u = u; e.v = u; }
         else e.u = -1;
       }
@@ -1431,7 +1433,7 @@ export class World {
         const a = aim + (this.R() - 0.5) * tw.spread;
         const miss = Math.abs(angDiff(a, b.a)) * td;
         const hit = miss < 0.6;
-        const d = hit ? td : m.raycast(b.x, b.y, Math.cos(a), Math.sin(a), tw.range);
+        const d = hit ? td : m.shotcast(b.x, b.y, Math.cos(a), Math.sin(a), tw.range, b.lv | 0);
         shots.push([r2(a), r2(d)]);
         if (hit) dmg += tw.dmg;
       }

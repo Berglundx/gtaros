@@ -35,6 +35,7 @@ class Game {
     this.tracks = new Map();
     this.view = { cars: [], peds: [], players: [] };
     this.glass = new Map(); // car id -> windows already shot out
+    this.renderer.glassMap = this.glass;
     this.weather = 'clear'; this.wi = 0; this.snow = 0; this.clock = 22.5;
     this.lastStreet = null; this.pendingEnter = false; this.bigMap = false;
     this.pilot = new Autopilot(this); this.auto = false;
@@ -249,6 +250,26 @@ class Game {
     this.audio.scream(clamp(1 - Math.hypot(p.x - this.me.x, p.y - this.me.y) / 90, 0, 1) * 0.8, p.id + ((this.time / 4) | 0) * 7);
   }
 
+  // Bullets that end on a car's body smash the window facing the shot (once per window).
+  _carGlass(x, y, shots, vol) {
+    for (const [a, d] of shots) {
+      const hx = x + Math.cos(a) * d, hy = y + Math.sin(a) * d;
+      for (const c of this.view.cars) {
+        if (c.wreck || c.sunk || c.id === this._ownCar) continue;
+        const T = CAR_TYPES[c.t]; if (!T || T.armor || T.style === 'tank') continue;
+        const dx = hx - c.x, dy = hy - c.y; if (Math.abs(dx) > 4 || Math.abs(dy) > 4) continue;
+        const ca = Math.cos(c.a), sa = Math.sin(c.a), lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+        if (Math.abs(lx) > T.len / 2 + 0.6 || Math.abs(ly) > T.wid / 2 + 0.6) continue;
+        // the window facing the shooter (direction from the car back toward where the shot came from)
+        const sx = x - c.x, sy = y - c.y, lc = sx * ca + sy * sa, ls = -sx * sa + sy * ca;
+        const win = Math.abs(lc) * T.wid > Math.abs(ls) * T.len ? (lc > 0 ? 'f' : 'b') : (ls > 0 ? 'r' : 'l');
+        let gl = this.glass.get(c.id); if (!gl) { this.glass.set(c.id, gl = new Set()); if (this.glass.size > 500) this.glass.delete(this.glass.keys().next().value); }
+        if (!gl.has(win)) { gl.add(win); this.renderer.glass(hx, hy, a, c.vx || 0, c.vy || 0); this.audio.glass(vol * 0.8); }
+        break;
+      }
+    }
+  }
+
   _shotFx(e, vol) {
     const R = this.renderer, A = this.audio, w = WEAPONS[e.w === undefined ? W.pistol : e.w] || WEAPONS[1];
     const shots = e.s || [[e.a, e.d || 30]];
@@ -258,6 +279,7 @@ class Game {
     if (w.kind === 'electro') { R.bolt(e.x, e.y, e.tx ?? e.x + Math.cos(shots[0][0]) * shots[0][1], e.ty ?? e.y + Math.sin(shots[0][0]) * shots[0][1]); A.zap(vol); return; }
     if (w.kind === 'flame') { for (let i = 0; i < 3; i++) R.flame(e.x, e.y, shots[0][0], w.range); A.flame(vol); return; }
     R.muzzle(e.x, e.y, shots[0][0]);
+    if (w.kind === 'bullet') this._carGlass(e.x, e.y, shots, vol);
     for (const [a, d] of shots) {
       R.tracer(e.x, e.y, a, d);
       const hx = e.x + Math.cos(a) * d, hy = e.y + Math.sin(a) * d;
@@ -487,7 +509,7 @@ class Game {
     }
     const l = Math.hypot(mx, my);
     const inWater = map.waterAt(me);
-    const speed = inWater ? 1.6 : (this.key('ShiftLeft', 'ShiftRight') || (ap && ap.run)) ? 12 : 9.5; // always runs; Shift sprints flat out
+    const speed = inWater ? 1.6 : 12; // always running flat out (no sprint key)
     if (l) {
       mx /= l; my /= l;
       moveWalker(me, mx * speed * dt, my * speed * dt, map);
@@ -556,10 +578,7 @@ class Game {
   }
   // Raycast for shots: up on a deck only buildings stop a bullet (it flies over the railings).
   _shotRay(x, y, dx, dy, len) {
-    if (!(this.me.lv | 0) || (this.me.z || 0) < 2.2) return this.map.raycast(x, y, dx, dy, len);
-    const m = this.map, step = m.cell * 0.5;
-    for (let t = 0; t < len; t += step) if (m.mat(x + dx * t, y + dy * t) === MAT.BUILDING) return t;
-    return len;
+    return this.map.shotcast(x, y, dx, dy, len, this.me.lv | 0);
   }
 
   // Ray against peds / cars / players. Returns { dist, hit }.
@@ -592,7 +611,7 @@ class Game {
   _fire(w, cars, peds, players) {
     const me = this.me, R = this.renderer, A = this.audio;
     const sx = me.x + Math.cos(me.a) * 0.5, sy = me.y + Math.sin(me.a) * 0.5;
-    const send = (shots, hits, extra = {}) => { if (WEAPONS[me.w].kind !== 'melee') this._panicScreams(sx, sy); this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...(this._glassFlag ? { gw: 1 } : {}), ...extra }); };
+    const send = (shots, hits, extra = {}) => { if (WEAPONS[me.w].kind !== 'melee') this._panicScreams(sx, sy); if (w.kind === 'bullet') this._carGlass(sx, sy, shots, 1); this.link.send({ type: 'shoot', x: sx, y: sy, w: me.w, shots, hits, ...(this._glassFlag ? { gw: 1 } : {}), ...extra }); };
     if (w.kind === 'melee') {
       const t = this._cone(me.a, w.range, 0.8, cars, peds, players)[0];
       if (t) { R.blood(t[2], t[3], 3); A.punch(1); send([[me.a, t[0]]], [t[1]]); }
@@ -808,6 +827,12 @@ class Game {
     else if (sp > 1 && !c.lv && !c.water) this._tyreMarks(c, this._treadKind(c));
     else this.tracks.delete(c.id);
     this.audio.skid(skid && sp > 4);
+    // tyre smoke from the rear wheels while drifting
+    if ((c.drift || 0) > 0.35 && sp > 6 && !c.water && Math.random() < 0.5 * c.drift) {
+      const T2 = CAR_TYPES[c.t], ca = Math.cos(c.a), sa = Math.sin(c.a), side = Math.random() < 0.5 ? -1 : 1;
+      const bx = c.x - ca * T2.len * 0.38 - sa * side * T2.wid * 0.45, by = c.y - sa * T2.len * 0.38 + ca * side * T2.wid * 0.45;
+      R.spawn({ k: 'smoke', x: bx, y: by, z: 0.3, vx: c.vx * 0.15 + (Math.random() - 0.5), vy: c.vy * 0.15 + (Math.random() - 0.5), vz: 0.6, life: 1.1, max: 1.1, s: 0.45, dark: false });
+    }
     // water
     if (c.water > 0 && !c._splashed) { c._splashed = true; R.splash(c.x, c.y); this.audio.splash(1); }
     if (!c.water) c._splashed = false;

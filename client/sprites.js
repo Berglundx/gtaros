@@ -9,6 +9,20 @@ function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.h
 
 const carCache = new Map();
 // Car sprite faces +x. Returns {img, w, h} where w/h are body size in px (canvas has 1px margin).
+// Window positions of a car sprite in sprite pixels (x from the rear bumper, y from the left side):
+// f/b = windscreen / rear window columns [x0, x1), s = side-window span [x0, x1). null = none.
+export function carWindows(t) {
+  const T = CAR_TYPES[t], W = Math.round(T.len * PPM), st = T.style || 'sedan';
+  if (st === 'tank' || st === 'tractor') return null;
+  if (st === 'bus') return { W, H: Math.round(T.wid * PPM), f: [W - 3, W - 1], b: null, s: [3, W - 5] };
+  if (st === 'van') { const wf = Math.round(W * 0.78); return { W, H: Math.round(T.wid * PPM), f: [wf, wf + 3], b: null, s: null }; }
+  if (st === 'pickup') { const wf = Math.round(W * 0.66); return { W, H: Math.round(T.wid * PPM), f: [wf, wf + 3], b: [Math.round(W * 0.43), Math.round(W * 0.43) + 1], s: null }; }
+  const P = { sedan: [0.6, 0.2, 3], box: [0.57, 0.22, 3], hatch: [0.6, 0.08, 3], saab: [0.53, 0.12, 4], wagon: [0.62, 0.05, 3],
+    suv: [0.64, 0.05, 3], ev: [0.56, 0.1, 4], classic: [0.58, 0.25, 3], epa: [0.57, 0.22, 3] }[st] || [0.6, 0.2, 3];
+  const f0 = Math.round(W * P[0]), r0 = Math.max(1, Math.round(W * P[1]));
+  return { W, H: Math.round(T.wid * PPM), f: [f0, f0 + P[2]], b: [r0, r0 + 2], s: [r0 + 2, f0] };
+}
+
 export function carSprite(t, col, wreck = false) {
   const key = t + ':' + col + ':' + wreck;
   if (carCache.has(key)) return carCache.get(key);

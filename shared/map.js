@@ -194,6 +194,30 @@ export class GameMap {
   }
 
   // Line of sight: returns distance to first solid hit, or len.
+  // Bullet raycast. Buildings always stop a bullet. Up on a deck (lv 1) nothing else does: the
+  // shot flies over railings and the low ground beside. On the ground a bridge only stops it where
+  // its slab is a wall right at gun height (about 1.7-2.5 m up, within the carriageway itself):
+  // low ramps are shot over and higher bridges are shot under.
+  shotcast(x, y, dx, dy, len, lv = 0) {
+    const step = this.cell * 0.5;
+    for (let t = 0; t < len; t += step) {
+      const px = x + dx * t, py = y + dy * t, cx = (px / this.cell) | 0, cy = (py / this.cell) | 0;
+      if (px < 0 || py < 0 || cx >= this.w || cy >= this.h || this.grid[cy * this.w + cx] === MAT.BUILDING) return t;
+      if (lv) continue;
+      const key = this._dKey(px, py); if (key < 0) continue;
+      const a = this._dCells.get(key); if (!a) continue;
+      for (let n = 0; n < a.length; n += 2) {
+        const d = this.decks[a[n]], k = a[n + 1], p = d.p;
+        const ax = p[k], ay = p[k + 1], ex0 = p[k + 2] - ax, ey0 = p[k + 3] - ay, l = ex0 * ex0 + ey0 * ey0;
+        let u = l ? ((px - ax) * ex0 + (py - ay) * ey0) / l : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const ex = ax + ex0 * u - px, ey = ay + ey0 * u - py;
+        if (ex * ex + ey * ey > d.w * d.w) continue;
+        const z = d.z[k >> 1] + (d.z[(k >> 1) + 1] - d.z[k >> 1]) * u;
+        if (z >= 1.7 && z < 2.4 && !this._onRoad(px, py)) return t;
+      }
+    }
+    return len;
+  }
   raycast(x, y, dx, dy, len) {
     const step = this.cell * 0.5;
     for (let t = 0; t < len; t += step) if (this.solid(x + dx * t, y + dy * t)) return t;

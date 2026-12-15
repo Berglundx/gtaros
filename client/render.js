@@ -1,6 +1,6 @@
 // Pixel-art renderer: chunked ground, extruded 3D buildings, lighting, bloom, particles, weather.
 import { MAT, CAR_TYPES, clamp, lerp, hash2, angDiff } from '../shared/constants.js';
-import { PPM, carSprite, pedSprite, treeSprite, glowSprite, coneSprite, pickupSprite, underSprite } from './sprites.js';
+import { PPM, carWindows, carSprite, pedSprite, treeSprite, glowSprite, coneSprite, pickupSprite, underSprite } from './sprites.js';
 import { PICKUP_COLORS } from '../shared/weapons.js';
 import { PROP } from '../shared/props.js';
 import { SHOP_COLORS, SHOP_LABEL, CAR_WEAPONS } from '../shared/shops.js';
@@ -968,6 +968,8 @@ export class Renderer {
     if (c.sinkT) ctx.globalAlpha = Math.max(0, 1 - c.sinkT / 3);
     ctx.scale(1 + lift * 0.02, sy);
     ctx.drawImage(sp.img, -(sp.w / 2 + 1) * z, -(sp.h / 2 + 1) * z, (sp.w + 2) * z, (sp.h + 2) * z);
+    const gl = !under && !c.wreck && this.glassMap && this.glassMap.get(c.id);
+    if (gl && gl.size) this._brokenWindows(c, gl, sp, z);
     if (CAR_TYPES[c.t].key === 'tank' && !under) { // rotating turret with the 120 mm gun
       ctx.rotate(angDiff(c.a, c.ta != null ? c.ta : c.a)); const zm = z * PPM;
       const base = c.wreck ? '#262220' : '#4e5a3c', dark = c.wreck ? '#1a1616' : '#38422a', hi = c.wreck ? '#2e2a28' : '#6a7650';
@@ -984,6 +986,25 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
     ctx.restore();
+  }
+
+  // Shot-out windows: dark empty frame with a few glass teeth left at the edges.
+  _brokenWindows(c, gl, sp, z) {
+    const L = carWindows(c.t); if (!L) return;
+    const ctx = this.ctx, ox = -sp.w / 2, oy = -sp.h / 2, H = L.H;
+    const px = (x, y, col) => { ctx.fillStyle = col; ctx.fillRect((ox + x) * z, (oy + y) * z, z, z); };
+    const hole = 'rgb(12,13,16)', tooth = 'rgba(200,225,240,0.85)', crack = 'rgba(150,175,195,0.7)';
+    const col = ([x0, x1], seed) => {
+      for (let x = x0; x < x1; x++) for (let y = 1; y < H - 1; y++) {
+        const h = hash2(c.id * 7 + x * 13 + seed, y * 31);
+        px(x, y, (y === 1 || y === H - 2) && h < 0.45 ? tooth : h < 0.12 ? crack : hole);
+      }
+    };
+    const row = ([x0, x1], y, seed) => { for (let x = x0; x < x1; x++) { const h = hash2(c.id * 5 + x + seed, y); px(x, y, h < 0.25 ? tooth : hole); } };
+    if (gl.has('f') && L.f) col(L.f, 1);
+    if (gl.has('b') && L.b) col(L.b, 2);
+    if (gl.has('l') && L.s) row(L.s, 0, 3);
+    if (gl.has('r') && L.s) row(L.s, H - 1, 4);
   }
 
   // People are drawn to scale with the cars: about 0.9 m across the shoulders and arms

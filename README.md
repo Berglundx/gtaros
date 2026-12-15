@@ -57,8 +57,7 @@ hosted anywhere.
 
 | Key | Action |
 | --- | --- |
-| WASD / arrows | run / drive |
-| Shift | sprint flat out (you always run) |
+| WASD / arrows | run (always flat out, no sprint key) / drive |
 | Space | handbrake (drift!) |
 | E / Enter | steal the nearest car / get out |
 | F / Ctrl / left click | shoot (mouse aims) / fire the car's weapon / drive-by out of the side windows |
@@ -134,20 +133,27 @@ in the city (a new place every game): it
   The first shot through each window blows the glass out in a shower of shards. The mouse aims;
   with the keyboard it locks onto the nearest rival, police car or pedestrian.
   Rockets, grenades and the flamethrower (a 15 m jet of fire) work too; mind the blast.
+  Shooting at other cars smashes the window facing you, and it stays broken: an empty frame
+  with teeth of glass round the edge.
+- **Shooting and height**: bullets only stop at buildings and at a bridge slab right at gun
+  height. You can fire over low ramps and under high bridges, and from a deck nothing but
+  buildings gets in the way.
 - **Sound**: original chiptune music plays in the background (three tunes plus a faster chase
   theme that kicks in at two wanted stars); **N** turns it on or off. Engines are kept quiet in
   the mix.
 - **Gameplay**: carjack anything (drivers get thrown out), drift physics (slam the brakes while steering
-  and the car slides sideways a bit; Space is the full handbrake drift), crash damage, burning wrecks and
+  and the tail kicks out with tyre smoke; keep steering and feed the throttle to hold a long
+  sideways slide, counter-steer or straighten up to catch it; brake and steer all the way for a
+  180° J-turn; Space is the handbrake), crash damage, burning wrecks and
   explosions, driving into the river sinks your car, pedestrians that walk the sidewalks and
-  panic, and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
+  panic (people caught in gunfire sprint for it, and anyone you wound runs flat out), and traffic AI that follows lanes, respects one-way streets, brakes and overtakes
   parked cars.
 - **Wanted level** (unless cops are off): crimes raise your stars. Police cars path-find to you with A*, then officers
   jump out and chase on foot (BFS flow field through the real streets). At 3+ stars they shoot.
   You get BUSTED if they catch you, and the stars fade if you lie low for 15 s.
   Police are kept rare: about one car in 80 in traffic is a patrol, and a chase sends one
   police car per star, four at most.
-- **Weapons**: 180 big glowing crates are scattered across the city (more of them near the centre)
+- **Weapons**: 390 big glowing crates are scattered across the city (more of them near the centre)
   and respawn after 30 s: pistol, machine gun, shotgun, electro gun (arcs up to 27 m), flamethrower, rocket
   launcher, grenades, molotovs, plus health and body armour. Your arsenal resets when you die.
 - **Deathmatch**: the first player to reach the frag limit (10 by default) wins the round, then a
