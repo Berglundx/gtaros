@@ -25,8 +25,8 @@ and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on
 The server is a plain Node app, so any host that runs Node and passes WebSockets works.
 Players just open its address and press **PLAY ONLINE**; everyone on the server shares one world.
 
-- **Render (free, easiest):** push this repository to GitHub, then on render.com choose
-  **New → Blueprint** and pick the repository. `render.yaml` sets everything up; the game is then
+- **Render (free, easiest):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Berglundx/gtaros)
+  or on render.com choose **New → Blueprint** and pick this repository. `render.yaml` sets everything up; the game is then
   at `https://gtaros-xxxx.onrender.com/`. The free plan sleeps after 15 minutes with no visitors
   and takes about a minute to wake on the next visit.
 - **Any container host (Fly.io, Railway, a VPS):** build the `Dockerfile`; it listens on `PORT`
