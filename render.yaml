@@ -1,0 +1,18 @@
+# One-click hosting on Render (https://render.com): New > Blueprint, pick this repository.
+services:
+  - type: web
+    name: gtaros
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: BOTS          # bots that join the world (0-7)
+        value: "3"
+      - key: COPS          # 0 = no police
+        value: "1"
+      - key: TEAMS         # 1 = red vs blue
+        value: "0"
+      - key: FRAG_LIMIT
+        value: "10"
