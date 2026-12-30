@@ -35,6 +35,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const ALLOWED = ['client', 'shared', 'data'];
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
   if (url === '/') { res.writeHead(302, { Location: '/client/' }); return res.end(); }
   if (url.endsWith('/')) url += 'index.html';
   const file = path.normalize(path.join(ROOT, url));

@@ -20,6 +20,21 @@ and open port 8080 (or put it behind a reverse proxy that forwards WebSockets on
 `BOTS=3` sets how many bots join (default 3), `FRAG_LIMIT=10` sets the score that wins a round,
 `COPS=0` turns the police off and `TEAMS=1` plays red against blue.
 
+### Put it online for anyone (no claude.ai account needed)
+
+The server is a plain Node app, so any host that runs Node and passes WebSockets works.
+Players just open its address and press **PLAY ONLINE**; everyone on the server shares one world.
+
+- **Render (free, easiest):** push this repository to GitHub, then on render.com choose
+  **New → Blueprint** and pick the repository. `render.yaml` sets everything up; the game is then
+  at `https://gtaros-xxxx.onrender.com/`. The free plan sleeps after 15 minutes with no visitors
+  and takes about a minute to wake on the next visit.
+- **Any container host (Fly.io, Railway, a VPS):** build the `Dockerfile`; it listens on `PORT`
+  (default 8080).
+
+`/healthz` answers `ok` for health checks. The options are environment variables:
+`BOTS`, `COPS`, `TEAMS`, `FRAG_LIMIT` (see above).
+
 ### Host and join (no server needed)
 
 On the published claude.ai page, one player presses **HOST GAME** and their browser runs the
